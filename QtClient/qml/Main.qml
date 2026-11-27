@@ -536,7 +536,7 @@ Window {
                                     delegate: Rectangle {
                                         readonly property bool locked: modelData.vip && !BiliClient.loggedIn
                                         width: chipLabel.implicitWidth + 26
-                                        height: 32
+                                        height: root.compact ? 36 : 32
                                         radius: 16
                                         opacity: locked ? 0.45 : 1.0
                                         color: AppSettings.quality === modelData.value ? cAccent : cInput
@@ -590,7 +590,7 @@ Window {
 
                                     delegate: Rectangle {
                                         width: modeLabel.implicitWidth + 30
-                                        height: 32
+                                        height: root.compact ? 36 : 32
                                         radius: 16
                                         color: AppSettings.mode === modelData.value ? cSelect : cInput
                                         border.color: AppSettings.mode === modelData.value ? cAccent : cBorder
@@ -885,6 +885,7 @@ Window {
     // ================= 任务队列 =================
     Popup {
         id: taskPopup
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
         property int filter: 0 // 0 全部 1 下载中 2 已结束
         readonly property int filteredCount: filter === 0 ? DownloadManager.taskCount
                                             : filter === 1 ? (DownloadManager.activeCount + DownloadManager.pausedCount)
@@ -1187,6 +1188,7 @@ Window {
     // ================= 登录 =================
     Popup {
         id: loginPopup
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
         width: Math.min(root.width - 40, 440)
         height: loginCol.implicitHeight + 40
         anchors.centerIn: parent
@@ -1712,6 +1714,7 @@ Window {
     // ================= 使用教程 =================
     Popup {
         id: tutorialPopup
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
         width: Math.min(root.width - 40, 460)
         height: Math.min(tutorialCol.implicitHeight + 40, root.height - 40)
         anchors.centerIn: parent
@@ -1783,6 +1786,7 @@ Window {
     // ================= 更新 =================
     Popup {
         id: updatePopup
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
         width: Math.min(root.width - 40, 440)
         anchors.centerIn: parent
         modal: true
@@ -1875,6 +1879,7 @@ Window {
     // ================= 首启引导 =================
     Popup {
         id: guidePopup
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
         width: Math.min(root.width - 40, 440)
         anchors.centerIn: parent
         modal: true
