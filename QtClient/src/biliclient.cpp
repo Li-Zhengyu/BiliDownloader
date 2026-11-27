@@ -141,18 +141,23 @@ BiliClient::BiliClient(QObject *parent)
     // 轮询自定义 Activity 缓存的分享文本（约 1 秒一次，开销极小）
     auto timer = new QTimer(this);
     timer->setInterval(800);
-    connect(timer, &QTimer::timeout, this, [this] {
-        QJniObject text = QJniObject::callStaticObjectMethod(
-            "com/bilidownloader/qt/BiliActivity",
-            "takeSharedText",
-            "()Ljava/lang/String;");
-        if (text.isValid()) {
-            const QString value = text.toString().trimmed();
-            if (!value.isEmpty())
-                emit sharedText(value);
-        }
-    });
+    connect(timer, &QTimer::timeout, this, &BiliClient::checkShareText);
     timer->start();
+#endif
+}
+
+void BiliClient::checkShareText()
+{
+#ifdef Q_OS_ANDROID
+    QJniObject text = QJniObject::callStaticObjectMethod(
+        "com/bilidownloader/qt/BiliActivity",
+        "takeSharedText",
+        "()Ljava/lang/String;");
+    if (text.isValid()) {
+        const QString value = text.toString().trimmed();
+        if (!value.isEmpty())
+            emit sharedText(value);
+    }
 #endif
 }
 
@@ -372,6 +377,7 @@ void BiliClient::fetchView(const QString &id)
                     m[QStringLiteral("page")] = series.size() + 1;
                     m[QStringLiteral("part")] = e.value(QStringLiteral("title")).toString();
                     m[QStringLiteral("duration")] = arc.value(QStringLiteral("duration")).toInt();
+                    m[QStringLiteral("cover")] = arc.value(QStringLiteral("pic")).toString();
                     m[QStringLiteral("checked")] = m.value(QStringLiteral("cid")).toLongLong() == currentCid;
                     series.append(m);
                 }
