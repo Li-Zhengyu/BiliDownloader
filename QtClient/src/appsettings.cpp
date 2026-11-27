@@ -28,6 +28,8 @@ AppSettings::AppSettings(QObject *parent)
     m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
     m_guideDone = s.value(QStringLiteral("guideDone"), false).toBool();
+    m_windowWidth = s.value(QStringLiteral("windowWidth"), 0).toInt();
+    m_windowHeight = s.value(QStringLiteral("windowHeight"), 0).toInt();
 }
 
 AppSettings *AppSettings::instance()
@@ -103,8 +105,21 @@ void AppSettings::setGuideDone(bool done)
     emit guideDoneChanged();
 }
 
-void AppSettings::openUrl(const QString &url) const
+void AppSettings::saveWindowSize(int w, int h)
 {
+    w = qBound(400, w, 10000);
+    h = qBound(500, h, 10000);
+    if (w == m_windowWidth && h == m_windowHeight)
+        return;
+    m_windowWidth = w;
+    m_windowHeight = h;
+    QSettings s = settings();
+    s.setValue(QStringLiteral("windowWidth"), w);
+    s.setValue(QStringLiteral("windowHeight"), h);
+    emit windowSizeChanged();
+}
+
+void AppSettings::openUrl(const QString &url) const{
 #if defined(Q_OS_ANDROID)
     AndroidUtils::openUrl(url);
 #else

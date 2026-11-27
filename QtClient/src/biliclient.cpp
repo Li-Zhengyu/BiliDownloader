@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QNetworkCookie>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
@@ -15,6 +16,10 @@
 
 #include <functional>
 #include <memory>
+
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#endif
 
 namespace {
 
@@ -132,6 +137,23 @@ BiliClient::BiliClient(QObject *parent)
     , m_nam(new QNetworkAccessManager(this))
 {
     loadLogin();
+#ifdef Q_OS_ANDROID
+    // 轮询自定义 Activity 缓存的分享文本（约 1 秒一次，开销极小）
+    auto timer = new QTimer(this);
+    timer->setInterval(800);
+    connect(timer, &QTimer::timeout, this, [this] {
+        QJniObject text = QJniObject::callStaticObjectMethod(
+            "com/bilidownloader/qt/BiliActivity",
+            "takeSharedText",
+            "()Ljava/lang/String;");
+        if (text.isValid()) {
+            const QString value = text.toString().trimmed();
+            if (!value.isEmpty())
+                emit sharedText(value);
+        }
+    });
+    timer->start();
+#endif
 }
 
 BiliClient *BiliClient::instance()
@@ -169,6 +191,9 @@ void BiliClient::parse(const QString &input)
 
     ++m_generation;
     setBusy(true);
+    static const QRegularExpression pageRe(QStringLiteral("[?&]p=(\\d+)"));
+    const auto pm = pageRe.match(text);
+    m_requestedPage = pm.hasMatch() ? qMax(1, pm.captured(1).toInt()) : 1;
     parseNow(text);
 }
 
@@ -320,6 +345,14 @@ void BiliClient::fetchView(const QString &id)
             pages.append(pageToMap(bvid, v.toObject()));
         info[QStringLiteral("pages")] = pages;
 
+        // 当前链接指向的分P（?p=N），默认只选中这一P
+        const int currentPage = qBound(1, m_requestedPage, qMax(1, pages.size()));
+        info[QStringLiteral("currentPage")] = currentPage;
+        qint64 currentCid = 0;
+        if (!pages.isEmpty())
+            currentCid = pages.at(currentPage - 1).toMap().value(QStringLiteral("cid")).toLongLong();
+        info[QStringLiteral("currentCid")] = currentCid;
+
         // UGC 合集
         const QJsonObject season = data.value(QStringLiteral("ugc_season")).toObject();
         const long long seasonId = static_cast<long long>(season.value(QStringLiteral("id")).toDouble());
@@ -339,7 +372,7 @@ void BiliClient::fetchView(const QString &id)
                     m[QStringLiteral("page")] = series.size() + 1;
                     m[QStringLiteral("part")] = e.value(QStringLiteral("title")).toString();
                     m[QStringLiteral("duration")] = arc.value(QStringLiteral("duration")).toInt();
-                    m[QStringLiteral("checked")] = true;
+                    m[QStringLiteral("checked")] = m.value(QStringLiteral("cid")).toLongLong() == currentCid;
                     series.append(m);
                 }
             }
@@ -515,10 +548,24 @@ void BiliClient::pollQr()
         const QString redirect = data.value(QStringLiteral("url")).toString();
 
         if (code == 0) {
+            // 凭据可能出现在 data.url 查询参数或 Set-Cookie 响应头中
             const QUrlQuery rq{QUrl(redirect)};
             m_sessdata = rq.queryItemValue(QStringLiteral("SESSDATA"), QUrl::FullyDecoded);
             m_biliJct = rq.queryItemValue(QStringLiteral("bili_jct"), QUrl::FullyDecoded);
             m_dedeUserId = rq.queryItemValue(QStringLiteral("DedeUserID"), QUrl::FullyDecoded);
+
+            const QList<QNetworkCookie> cookies =
+                reply->header(QNetworkRequest::SetCookieHeader).value<QList<QNetworkCookie>>();
+            for (const QNetworkCookie &c : cookies) {
+                const QString name = QString::fromUtf8(c.name());
+                const QString value = QString::fromUtf8(c.value());
+                if (name == QStringLiteral("SESSDATA"))
+                    m_sessdata = value;
+                else if (name == QStringLiteral("bili_jct"))
+                    m_biliJct = value;
+                else if (name == QStringLiteral("DedeUserID"))
+                    m_dedeUserId = value;
+            }
             if (m_sessdata.isEmpty()) {
                 m_qrStatus = QStringLiteral("登录失败：未获取到凭据");
                 stopQrLogin();

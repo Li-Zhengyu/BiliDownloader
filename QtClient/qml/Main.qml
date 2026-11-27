@@ -1,19 +1,27 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls
 import QtQuick.Layouts
-
+import QtQuick.Dialogs
 import BiliDownloader 1.0
 
 Window {
     id: root
 
-    width: 1060
-    height: 780
+    width: AppSettings.windowWidth > 0 ? AppSettings.windowWidth
+                                       : Math.min(1060, Screen.width * 0.92)
+    height: AppSettings.windowHeight > 0 ? AppSettings.windowHeight
+                                         : Math.min(780, Screen.height * 0.9)
     minimumWidth: 400
     minimumHeight: 560
     visible: true
     title: "B站下载器"
     color: cBg
+
+    onClosing: {
+        if (Qt.platform.os !== "android")
+            AppSettings.saveWindowSize(width, height);
+    }
 
     // 主题：0 跟随系统，1 深色，2 浅色
     readonly property bool dark: AppSettings.themeMode === 1
@@ -114,19 +122,27 @@ Window {
     function applyInfo(data) {
         root.info = data;
         pageModel.clear();
-        var list = (data.series && data.series.length > 0) ? data.series : (data.pages || []);
+        var isSeries = data.series && data.series.length > 0;
+        var list = isSeries ? data.series : (data.pages || []);
+        var focusIndex = 0;
         for (var i = 0; i < list.length; i++) {
             var p = list[i];
+            var checked = isSeries ? ((p.cid || 0) === (data.currentCid || 0))
+                                   : (i === ((data.currentPage || 1) - 1));
+            if (checked)
+                focusIndex = i;
             pageModel.append({
                 bvid: p.bvid || "",
                 cid: p.cid || 0,
                 part: p.part || ("P" + (i + 1)),
                 duration: p.duration || 0,
-                checked: true
+                checked: checked
             });
         }
+        if (pageModel.count > 0)
+            pageList.positionViewAtIndex(focusIndex, ListView.Center);
         var count = list.length;
-        var kind = (data.series && data.series.length > 0) ? "合集" : "分P";
+        var kind = isSeries ? "合集" : "分P";
         setStatus("解析成功，共 " + count + " 个" + kind + "，选择后即可开始下载", false);
     }
 
@@ -143,6 +159,11 @@ Window {
             toast(message);
         }
         function onLoginMessage(message, error) { root.toast(message); }
+        function onSharedText(text) {
+            urlField.text = text;
+            root.toast("已接收分享内容，正在解析…");
+            root.doParse();
+        }
         function onUpdateFound(version, url, notes, forced) {
             root.latestVersion = version;
             root.latestUrl = url;
@@ -165,6 +186,17 @@ Window {
         id: toastTimer
         interval: 2400
         onTriggered: toastBox.opacity = 0
+    }
+
+    FolderDialog {
+        id: outputDirDialog
+        title: "选择保存目录"
+        currentFolder: "file:///" + AppSettings.outputDir
+        onAccepted: {
+            var path = decodeURIComponent(selectedFolder.toString().replace("file:///", ""));
+            AppSettings.outputDir = path;
+            root.toast("保存目录已更新");
+        }
     }
 
     ColumnLayout {
@@ -254,6 +286,25 @@ Window {
                     border.color: cBorder
                     Text {
                         anchors.centerIn: parent
+                        text: "教程"
+                        color: cSub
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: tutorialPopup.open()
+                    }
+                }
+
+                Rectangle {
+                    width: 76
+                    height: 30
+                    radius: 15
+                    color: cChip
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
                         text: "任务 " + DownloadManager.activeCount
                         color: DownloadManager.activeCount > 0 ? cAccent : cSub
                         font.pixelSize: 11
@@ -262,21 +313,6 @@ Window {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: taskPopup.open()
-                    }
-                }
-
-                Rectangle {
-                    width: 84
-                    height: 30
-                    radius: 15
-                    visible: root.wide
-                    color: cChip
-                    border.color: cBorder
-                    Text {
-                        anchors.centerIn: parent
-                        text: BiliClient.busy ? "解析中…" : "在线接口"
-                        color: BiliClient.busy ? cAccent : cSub
-                        font.pixelSize: 11
                     }
                 }
             }
@@ -495,9 +531,11 @@ Window {
                                     ]
 
                                     delegate: Rectangle {
+                                        readonly property bool locked: modelData.vip && !BiliClient.loggedIn
                                         width: chipLabel.implicitWidth + 26
                                         height: 32
                                         radius: 16
+                                        opacity: locked ? 0.45 : 1.0
                                         color: AppSettings.quality === modelData.value ? cAccent : cInput
                                         border.color: AppSettings.quality === modelData.value ? cAccent : cBorder
 
@@ -512,7 +550,12 @@ Window {
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: AppSettings.quality = modelData.value
+                                            onClicked: {
+                                                if (locked)
+                                                    root.toast("该画质需登录 B站账号后可选");
+                                                else
+                                                    AppSettings.quality = modelData.value;
+                                            }
                                         }
                                     }
                                 }
@@ -844,6 +887,7 @@ Window {
         anchors.centerIn: parent
         modal: true
         padding: 18
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle {
             color: cCard
             radius: 14
@@ -900,10 +944,17 @@ Window {
                     }
                 }
 
-                Text {
-                    text: "关闭"
-                    color: cSub
-                    font.pixelSize: 12
+                Rectangle {
+                    width: 56
+                    height: 28
+                    radius: 14
+                    color: cChip
+                    Text {
+                        anchors.centerIn: parent
+                        text: "关闭"
+                        color: cSub
+                        font.pixelSize: 11
+                    }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
@@ -1071,6 +1122,7 @@ Window {
         anchors.centerIn: parent
         modal: true
         padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle {
             color: cCard
             radius: 14
@@ -1090,10 +1142,17 @@ Window {
                     font.pixelSize: 16
                     font.bold: true
                 }
-                Text {
-                    text: "关闭"
-                    color: cSub
-                    font.pixelSize: 12
+                Rectangle {
+                    width: 56
+                    height: 28
+                    radius: 14
+                    color: cChip
+                    Text {
+                        anchors.centerIn: parent
+                        text: "关闭"
+                        color: cSub
+                        font.pixelSize: 11
+                    }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
@@ -1270,15 +1329,21 @@ Window {
         anchors.centerIn: parent
         modal: true
         padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         background: Rectangle {
             color: cCard
             radius: 14
             border.color: cBorder
         }
 
-        contentItem: ColumnLayout {
-            id: settingsCol
-            spacing: 14
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout {
+                id: settingsCol
+                width: parent.width
+                spacing: 14
 
             RowLayout {
                 Layout.fillWidth: true
@@ -1289,10 +1354,17 @@ Window {
                     font.pixelSize: 16
                     font.bold: true
                 }
-                Text {
-                    text: "关闭"
-                    color: cSub
-                    font.pixelSize: 12
+                Rectangle {
+                    width: 56
+                    height: 28
+                    radius: 14
+                    color: cChip
+                    Text {
+                        anchors.centerIn: parent
+                        text: "关闭"
+                        color: cSub
+                        font.pixelSize: 11
+                    }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
@@ -1324,7 +1396,7 @@ Window {
                     color: cText
                     font.pixelSize: 12
                     text: AppSettings.displayOutputDir
-                    readOnly: AppSettings.displayOutputDir !== AppSettings.outputDir
+                    readOnly: true
                     selectByMouse: true
                 }
             }
@@ -1334,13 +1406,13 @@ Window {
                 spacing: 10
 
                 Rectangle {
-                    Layout.preferredWidth: 96
+                    Layout.preferredWidth: 110
                     Layout.preferredHeight: 36
                     radius: 10
                     color: cAccent
                     Text {
                         anchors.centerIn: parent
-                        text: "保存目录"
+                        text: Qt.platform.os === "android" ? "默认目录" : "选择目录"
                         color: "#ffffff"
                         font.pixelSize: 12
                     }
@@ -1348,10 +1420,10 @@ Window {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            if (AppSettings.displayOutputDir === AppSettings.outputDir) {
-                                AppSettings.outputDir = dirField.text.trim();
-                                root.toast("保存目录已更新");
-                            }
+                            if (Qt.platform.os === "android")
+                                root.toast("手机端固定保存到 下载/B站视频");
+                            else
+                                outputDirDialog.open();
                         }
                     }
                 }
@@ -1500,10 +1572,10 @@ Window {
 
                 Repeater {
                     model: [
-                        { label: "使用教程", url: "https://github.com/Li-Zhengyu/BiliDownloader#readme" },
-                        { label: "检查更新", url: "" },
-                        { label: "GitHub 项目", url: "https://github.com/Li-Zhengyu/BiliDownloader" },
-                        { label: "问题反馈", url: "https://github.com/Li-Zhengyu/BiliDownloader/issues" }
+                        { label: "检查更新", action: "update" },
+                        { label: "GitHub 项目", action: "github" },
+                        { label: "Issue 反馈", action: "issue" },
+                        { label: "邮箱反馈", action: "mail" }
                     ]
                     delegate: Rectangle {
                         width: helpLabel.implicitWidth + 26
@@ -1522,16 +1594,31 @@ Window {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: {
-                                if (modelData.url.length === 0) {
+                                if (modelData.action === "tutorial") {
+                                    settingsPopup.close();
+                                    tutorialPopup.open();
+                                } else if (modelData.action === "update") {
                                     root.toast("正在检查更新…");
                                     BiliClient.checkUpdate();
+                                } else if (modelData.action === "issue") {
+                                    AppSettings.openUrl("https://github.com/Li-Zhengyu/BiliDownloader/issues/new");
+                                } else if (modelData.action === "mail") {
+                                    AppSettings.openUrl("mailto:1780788201@qq.com?subject=B站下载器反馈");
                                 } else {
-                                    AppSettings.openUrl(modelData.url);
+                                    AppSettings.openUrl("https://github.com/Li-Zhengyu/BiliDownloader");
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "问题反馈 · GitHub Issue：github.com/Li-Zhengyu/BiliDownloader/issues · 邮箱：1780788201@qq.com"
+                color: cSub
+                font.pixelSize: 10
+                wrapMode: Text.Wrap
             }
 
             Text {
@@ -1547,6 +1634,78 @@ Window {
                 text: "版本 2.0.0 · Qt 重构版"
                 color: cSub
                 font.pixelSize: 10
+            }
+            }
+        }
+    }
+
+    // ================= 使用教程 =================
+    Popup {
+        id: tutorialPopup
+        width: Math.min(root.width - 40, 460)
+        height: Math.min(tutorialCol.implicitHeight + 40, root.height - 40)
+        anchors.centerIn: parent
+        modal: true
+        padding: 20
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: cCard
+            radius: 14
+            border.color: cBorder
+        }
+
+        contentItem: ScrollView {
+            clip: true
+            contentWidth: availableWidth
+
+            ColumnLayout {
+                id: tutorialCol
+                width: parent.width
+                spacing: 12
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    Text {
+                        Layout.fillWidth: true
+                        text: "使用教程"
+                        color: cText
+                        font.pixelSize: 16
+                        font.bold: true
+                    }
+                    Rectangle {
+                        width: 56
+                        height: 28
+                        radius: 14
+                        color: cChip
+                        Text {
+                            anchors.centerIn: parent
+                            text: "关闭"
+                            color: cSub
+                            font.pixelSize: 11
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: tutorialPopup.close()
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    color: cSub
+                    font.pixelSize: 12
+                    lineHeight: 1.5
+                    wrapMode: Text.Wrap
+                    text: "1. 复制视频链接、BV 号，或直接粘贴 App 的分享文本（带标题也可以），点击「解析」\n\n"
+                          + "2. 解析成功后选择画质：未登录最高 480P/720P，登录后可下载 1080P、4K 等高清\n\n"
+                          + "3. 多分P / 合集：解析后只默认勾选当前分P，可在列表中勾选更多，或点「全选」\n\n"
+                          + "4. 选择下载内容：视频 / 仅音频 / 仅字幕，点击「开始下载」加入任务队列\n\n"
+                          + "5. 任务支持暂停、继续、重试、删除；完成后点「播放」直接观看\n\n"
+                          + "6. 保存位置：默认「下载/B站视频」，桌面版可在设置中选择保存目录，底部「打开目录」可直达\n\n"
+                          + "7. 登录：点右上角「登录」，用 B站 App 扫码，或粘贴 Cookie\n\n"
+                          + "8. 设置里可调整同时下载数、失败重试次数、深浅色主题，并检查更新"
+                }
             }
         }
     }
@@ -1713,6 +1872,9 @@ Window {
     }
 
     Component.onCompleted: {
+        // 未登录时不保留 VIP 画质，避免下载失败
+        if (!BiliClient.loggedIn && AppSettings.quality >= 112)
+            AppSettings.quality = 80;
         if (!AppSettings.guideDone)
             guidePopup.open();
     }

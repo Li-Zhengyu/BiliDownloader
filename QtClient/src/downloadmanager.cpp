@@ -761,7 +761,14 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
 
 #ifdef Q_OS_ANDROID
     const QString name = QFileInfo(path).fileName();
-    const QString published = AndroidUtils::publishToDownloads(path, name, QStringLiteral("B站视频"));
+    // 每个任务单独建文件夹，便于查找
+    QString taskFolder;
+    if (const int r = rowOf(id); r >= 0)
+        taskFolder = sanitize(m_tasks.at(r).displayTitle());
+    if (taskFolder.isEmpty())
+        taskFolder = QStringLiteral("未命名");
+    const QString published = AndroidUtils::publishToDownloads(
+        path, name, QStringLiteral("B站视频/") + taskFolder);
     if (!published.isEmpty()) {
         QFile::remove(path);
         if (!tmpDir.isEmpty())
@@ -774,7 +781,21 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
 
     if (!tmpDir.isEmpty())
         QDir(tmpDir).removeRecursively();
-    finishTask(id, path);
+
+    // 桌面端：移动到 输出目录/任务名/ 下，便于查找
+    QString finalPath = path;
+    QString folder = QStringLiteral("未命名");
+    if (const int r = rowOf(id); r >= 0)
+        folder = sanitize(m_tasks.at(r).displayTitle());
+    const QString destDir = AppSettings::instance()->outputDir() + QLatin1Char('/') + folder;
+    if (QDir().mkpath(destDir)) {
+        const QFileInfo fi(path);
+        const QString dest = uniquePath(destDir, fi.completeBaseName(),
+                                        fi.suffix().isEmpty() ? QString() : QLatin1Char('.') + fi.suffix());
+        if (QFile::rename(path, dest))
+            finalPath = dest;
+    }
+    finishTask(id, finalPath);
 }
 
 void DownloadManager::finishTask(const QString &id, const QString &path)

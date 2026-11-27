@@ -64,6 +64,8 @@ signals:
     void updateFound(const QString &version, const QString &url, const QString &notes, bool forced);
     void updateNone();
     void updateFailed(const QString &message);
+    /// 系统「分享到应用」传入的文本（仅 Android）
+    void sharedText(const QString &text);
 
 private:
     void setBusy(bool busy);
@@ -92,6 +94,7 @@ private:
 
     QString m_mixinKey;
     qint64 m_wbiExpire = 0;
+    int m_requestedPage = 1;
 
     QTimer *m_qrTimer = nullptr;
     QString m_qrKey;
