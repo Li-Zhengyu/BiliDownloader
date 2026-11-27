@@ -45,6 +45,7 @@ endif()
 if(ANDROID)
     set_target_properties(BiliDownloader PROPERTIES
         QT_ANDROID_PACKAGE_NAME "com.bilidownloader.qt"
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
         QT_ANDROID_VERSION_CODE 20000
         QT_ANDROID_MIN_SDK_VERSION 23

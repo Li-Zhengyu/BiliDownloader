@@ -15,6 +15,8 @@ class AppSettings : public QObject
     Q_PROPERTY(int retryCount READ retryCount WRITE setRetryCount NOTIFY retryCountChanged)
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool guideDone READ guideDone WRITE setGuideDone NOTIFY guideDoneChanged)
+    Q_PROPERTY(int windowWidth READ windowWidth NOTIFY windowSizeChanged)
+    Q_PROPERTY(int windowHeight READ windowHeight NOTIFY windowSizeChanged)
 
 public:
     static AppSettings *instance();
@@ -45,6 +47,11 @@ public:
     bool guideDone() const { return m_guideDone; }
     void setGuideDone(bool done);
 
+    /// 上次窗口尺寸（0 表示未保存过）
+    int windowWidth() const { return m_windowWidth; }
+    int windowHeight() const { return m_windowHeight; }
+    Q_INVOKABLE void saveWindowSize(int w, int h);
+
     Q_INVOKABLE void openUrl(const QString &url) const;
 
     /// 默认保存目录（各平台不同）
@@ -60,6 +67,7 @@ signals:
     void retryCountChanged();
     void themeModeChanged();
     void guideDoneChanged();
+    void windowSizeChanged();
 
 private:
     explicit AppSettings(QObject *parent = nullptr);
@@ -71,4 +79,6 @@ private:
     int m_retryCount = 2;
     int m_themeMode = 1;
     bool m_guideDone = false;
+    int m_windowWidth = 0;
+    int m_windowHeight = 0;
 };
