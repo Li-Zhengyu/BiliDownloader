@@ -50,6 +50,7 @@ Window {
     readonly property bool compact: width < 560
 
     property var info: null
+    property bool pageGridView: false
     property string statusText: "粘贴视频链接或 BV 号，点击解析"
     property bool statusError: false
 
@@ -137,6 +138,7 @@ Window {
                 cid: p.cid || 0,
                 part: p.part || ("P" + (i + 1)),
                 duration: p.duration || 0,
+                cover: root.coverUrl(p.cover || data.pic || ""),
                 checked: checked
             });
         }
@@ -682,6 +684,44 @@ Window {
                                 font.bold: true
                             }
 
+                            Rectangle {
+                                width: 38
+                                height: 24
+                                radius: 12
+                                color: root.pageGridView ? cInput : cSelect
+                                border.color: root.pageGridView ? cBorder : cAccent
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "列表"
+                                    color: root.pageGridView ? cSub : cAccent
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.pageGridView = false
+                                }
+                            }
+
+                            Rectangle {
+                                width: 38
+                                height: 24
+                                radius: 12
+                                color: root.pageGridView ? cSelect : cInput
+                                border.color: root.pageGridView ? cAccent : cBorder
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "宫格"
+                                    color: root.pageGridView ? cAccent : cSub
+                                    font.pixelSize: 11
+                                }
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.pageGridView = true
+                                }
+                            }
+
                             Text {
                                 text: "全选"
                                 color: cAccent
@@ -708,7 +748,8 @@ Window {
                         ListView {
                             id: pageList
                             Layout.fillWidth: true
-                            Layout.preferredHeight: Math.min(pageModel.count * 50, 320)
+                            visible: !root.pageGridView
+                            Layout.preferredHeight: visible ? Math.min(pageModel.count * 50, 320) : 0
                             clip: true
                             model: pageModel
                             spacing: 6
@@ -760,6 +801,104 @@ Window {
                                         color: cSub
                                         font.pixelSize: 11
                                     }
+                                }
+
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: pageModel.setProperty(index, "checked", !checked)
+                                }
+                            }
+                        }
+
+                        // 宫格视图（缩略图 + 多选）
+                        GridView {
+                            id: pageGrid
+                            Layout.fillWidth: true
+                            visible: root.pageGridView
+                            Layout.preferredHeight: visible
+                                                   ? Math.min(Math.ceil(pageModel.count / 3) * 96 + 6, 320)
+                                                   : 0
+                            cellWidth: Math.floor(width / 3)
+                            cellHeight: 96
+                            clip: true
+                            model: pageModel
+                            boundsBehavior: Flickable.StopAtBounds
+                            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                            delegate: Rectangle {
+                                width: pageGrid.cellWidth - 8
+                                height: 86
+                                radius: 8
+                                color: checked ? cSelect : cCardSoft
+                                border.color: checked ? cSelectBorder : "transparent"
+                                border.width: 1
+                                clip: true
+
+                                Rectangle {
+                                    id: thumbBox
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.top: parent.top
+                                    anchors.margins: 3
+                                    height: 50
+                                    radius: 6
+                                    color: cInput
+                                    clip: true
+
+                                    Image {
+                                        anchors.fill: parent
+                                        source: cover
+                                        fillMode: Image.PreserveAspectCrop
+                                        asynchronous: true
+                                        cache: true
+                                    }
+
+                                    Rectangle {
+                                        anchors.left: parent.left
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 3
+                                        width: durLabel.implicitWidth + 8
+                                        height: 15
+                                        radius: 4
+                                        color: "#aa000000"
+                                        Text {
+                                            id: durLabel
+                                            anchors.centerIn: parent
+                                            text: root.formatDuration(duration)
+                                            color: "#ffffff"
+                                            font.pixelSize: 9
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        anchors.right: parent.right
+                                        anchors.top: parent.top
+                                        anchors.margins: 3
+                                        width: 16
+                                        height: 16
+                                        radius: 8
+                                        visible: checked
+                                        color: cAccent
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "✓"
+                                            color: "#ffffff"
+                                            font.pixelSize: 10
+                                            font.bold: true
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.right: parent.right
+                                    anchors.bottom: parent.bottom
+                                    anchors.margins: 5
+                                    text: "P" + (index + 1) + " " + part
+                                    color: cText
+                                    font.pixelSize: 10
+                                    elide: Text.ElideRight
                                 }
 
                                 MouseArea {
