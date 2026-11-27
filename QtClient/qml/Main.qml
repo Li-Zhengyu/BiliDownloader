@@ -47,6 +47,7 @@ Window {
     readonly property color cToastBorder: dark ? "#323a4b" : "#dbe1ec"
 
     readonly property bool wide: width >= 820
+    readonly property bool compact: width < 560
 
     property var info: null
     property string statusText: "粘贴视频链接或 BV 号，点击解析"
@@ -218,14 +219,14 @@ Window {
 
             RowLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 18
-                anchors.rightMargin: 18
-                spacing: 12
+                anchors.leftMargin: compact ? 12 : 18
+                anchors.rightMargin: compact ? 12 : 18
+                spacing: compact ? 6 : 12
 
                 Rectangle {
-                    width: 32
-                    height: 32
-                    radius: 10
+                    width: compact ? 28 : 32
+                    height: compact ? 28 : 32
+                    radius: compact ? 9 : 10
                     gradient: Gradient {
                         GradientStop { position: 0.0; color: "#fb7299" }
                         GradientStop { position: 1.0; color: "#ff9db8" }
@@ -234,7 +235,7 @@ Window {
                         anchors.centerIn: parent
                         text: "B"
                         color: "#ffffff"
-                        font.pixelSize: 19
+                        font.pixelSize: compact ? 17 : 19
                         font.bold: true
                     }
                 }
@@ -244,10 +245,11 @@ Window {
                     Text {
                         text: "B站下载器"
                         color: cText
-                        font.pixelSize: 16
+                        font.pixelSize: compact ? 14 : 16
                         font.bold: true
                     }
                     Text {
+                        visible: !root.compact
                         text: "Qt 重构版 2.0.0"
                         color: cSub
                         font.pixelSize: 11
@@ -257,9 +259,9 @@ Window {
                 Item { Layout.fillWidth: true }
 
                 Rectangle {
-                    width: Math.max(76, loginLabel.implicitWidth + 24)
-                    height: 30
-                    radius: 15
+                    width: compact ? 58 : Math.max(76, loginLabel.implicitWidth + 24)
+                    height: compact ? 28 : 30
+                    radius: height / 2
                     color: cChip
                     border.color: BiliClient.loggedIn ? cAccent : cBorder
                     Text {
@@ -267,9 +269,9 @@ Window {
                         anchors.centerIn: parent
                         text: BiliClient.loggedIn ? BiliClient.userName : "登录"
                         color: BiliClient.loggedIn ? cAccent : cSub
-                        font.pixelSize: 11
+                        font.pixelSize: compact ? 10 : 11
                         elide: Text.ElideRight
-                        width: Math.min(implicitWidth, 110)
+                        width: Math.min(implicitWidth, compact ? 44 : 110)
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -279,16 +281,16 @@ Window {
                 }
 
                 Rectangle {
-                    width: 76
-                    height: 30
-                    radius: 15
+                    width: compact ? 50 : 76
+                    height: compact ? 28 : 30
+                    radius: height / 2
                     color: cChip
                     border.color: cBorder
                     Text {
                         anchors.centerIn: parent
                         text: "教程"
                         color: cSub
-                        font.pixelSize: 11
+                        font.pixelSize: compact ? 10 : 11
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -298,16 +300,16 @@ Window {
                 }
 
                 Rectangle {
-                    width: 76
-                    height: 30
-                    radius: 15
+                    width: compact ? 58 : 76
+                    height: compact ? 28 : 30
+                    radius: height / 2
                     color: cChip
                     border.color: cBorder
                     Text {
                         anchors.centerIn: parent
                         text: "任务 " + DownloadManager.activeCount
                         color: DownloadManager.activeCount > 0 ? cAccent : cSub
-                        font.pixelSize: 11
+                        font.pixelSize: compact ? 10 : 11
                     }
                     MouseArea {
                         anchors.fill: parent
@@ -370,7 +372,8 @@ Window {
                                     background: null
                                     color: cText
                                     font.pixelSize: 14
-                                    placeholderText: "粘贴视频链接 / BV 号 / b23.tv 短链"
+                                    placeholderText: root.compact ? "粘贴链接 / BV 号"
+                                                                  : "粘贴视频链接 / BV 号 / b23.tv 短链"
                                     placeholderTextColor: cSub
                                     selectByMouse: true
                                     onAccepted: root.doParse()
@@ -882,6 +885,10 @@ Window {
     // ================= 任务队列 =================
     Popup {
         id: taskPopup
+        property int filter: 0 // 0 全部 1 下载中 2 已结束
+        readonly property int filteredCount: filter === 0 ? DownloadManager.taskCount
+                                            : filter === 1 ? (DownloadManager.activeCount + DownloadManager.pausedCount)
+                                            : DownloadManager.endedCount
         width: Math.min(root.width - 32, 680)
         height: Math.min(root.height - 90, 620)
         anchors.centerIn: parent
@@ -963,10 +970,44 @@ Window {
                 }
             }
 
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { label: "全部", value: 0 },
+                        { label: "下载中", value: 1 },
+                        { label: "已结束", value: 2 }
+                    ]
+                    delegate: Rectangle {
+                        width: filterLabel.implicitWidth + 24
+                        height: 28
+                        radius: 14
+                        color: taskPopup.filter === modelData.value ? cSelect : cInput
+                        border.color: taskPopup.filter === modelData.value ? cAccent : cBorder
+                        Text {
+                            id: filterLabel
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: taskPopup.filter === modelData.value ? cAccent : cSub
+                            font.pixelSize: 11
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: taskPopup.filter = modelData.value
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+            }
+
             Text {
                 Layout.fillWidth: true
-                visible: DownloadManager.count === 0
-                text: "还没有下载任务"
+                visible: taskPopup.filteredCount === 0
+                text: DownloadManager.taskCount === 0 ? "还没有下载任务" : "该分类暂无任务"
                 color: cSub
                 font.pixelSize: 12
                 horizontalAlignment: Text.AlignHCenter
@@ -977,7 +1018,7 @@ Window {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                spacing: 8
+                spacing: 0
                 model: DownloadManager
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -988,12 +1029,20 @@ Window {
                     NumberAnimation { property: "opacity"; to: 0; duration: 120 }
                 }
 
-                delegate: Rectangle {
+                delegate: Item {
+                    readonly property bool endedTask: taskState === 2 || taskState === 3 || taskState === 4
+                    readonly property bool shown: taskPopup.filter === 0
+                                                  || (taskPopup.filter === 1 ? !endedTask : endedTask)
                     width: ListView.view.width
-                    height: 74
-                    radius: 10
-                    color: cCardSoft
-                    border.color: cBorder
+                    height: shown ? 82 : 0
+                    visible: shown
+
+                    Rectangle {
+                        width: parent.width
+                        height: 74
+                        radius: 10
+                        color: cCardSoft
+                        border.color: cBorder
 
                     ColumnLayout {
                         anchors.fill: parent
@@ -1053,6 +1102,10 @@ Window {
                                     text: "暂停"
                                     color: cSub
                                     font.pixelSize: 11
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 5
+                                    bottomPadding: 5
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -1065,6 +1118,10 @@ Window {
                                     text: "继续"
                                     color: cAccent
                                     font.pixelSize: 11
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 5
+                                    bottomPadding: 5
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -1077,6 +1134,10 @@ Window {
                                     text: "重试"
                                     color: cAccent
                                     font.pixelSize: 11
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 5
+                                    bottomPadding: 5
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -1089,6 +1150,10 @@ Window {
                                     text: "播放"
                                     color: cAccent
                                     font.pixelSize: 11
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 5
+                                    bottomPadding: 5
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -1100,6 +1165,10 @@ Window {
                                     text: "删除"
                                     color: cSub
                                     font.pixelSize: 11
+                                    leftPadding: 6
+                                    rightPadding: 6
+                                    topPadding: 5
+                                    bottomPadding: 5
                                     MouseArea {
                                         anchors.fill: parent
                                         cursorShape: Qt.PointingHandCursor
@@ -1108,6 +1177,7 @@ Window {
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

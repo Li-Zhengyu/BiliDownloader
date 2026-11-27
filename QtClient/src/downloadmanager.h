@@ -21,6 +21,8 @@ class DownloadManager : public QAbstractListModel
     Q_PROPERTY(int activeCount READ activeCount NOTIFY countsChanged)
     Q_PROPERTY(int finishedCount READ finishedCount NOTIFY countsChanged)
     Q_PROPERTY(int pausedCount READ pausedCount NOTIFY countsChanged)
+    Q_PROPERTY(int endedCount READ endedCount NOTIFY countsChanged)
+    Q_PROPERTY(int taskCount READ taskCount NOTIFY countsChanged)
 
 public:
     enum Roles {
@@ -48,6 +50,10 @@ public:
     int activeCount() const;
     int finishedCount() const;
     int pausedCount() const;
+    /// 已结束（完成 / 失败 / 取消）
+    int endedCount() const;
+    /// 任务总数（QAbstractListModel 本身没有 count 属性，供 QML 使用）
+    int taskCount() const { return m_tasks.size(); }
 
     Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode);
     Q_INVOKABLE void cancel(int row);
