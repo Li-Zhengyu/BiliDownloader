@@ -1,0 +1,57 @@
+cmake_minimum_required(VERSION 3.21)
+
+project(BiliDownloader VERSION 2.0.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+find_package(Qt6 6.6 REQUIRED COMPONENTS Quick QuickControls2 Network)
+
+qt_standard_project_setup()
+
+qt_add_executable(BiliDownloader
+    src/main.cpp
+    src/appsettings.h
+    src/appsettings.cpp
+    src/biliclient.h
+    src/biliclient.cpp
+)
+
+qt_add_resources(BiliDownloader "qml"
+    PREFIX "/"
+    FILES
+        qml/Main.qml
+)
+
+target_include_directories(BiliDownloader PRIVATE src)
+target_link_libraries(BiliDownloader PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::Network)
+
+set_target_properties(BiliDownloader PROPERTIES
+    WIN32_EXECUTABLE TRUE
+    MACOSX_BUNDLE TRUE
+    MACOSX_BUNDLE_BUNDLE_NAME "BiliDownloader"
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.bilidownloader.qt"
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+)
+
+if(MSVC)
+    target_compile_options(BiliDownloader PRIVATE /utf-8)
+endif()
+
+if(ANDROID)
+    set_target_properties(BiliDownloader PROPERTIES
+        QT_ANDROID_PACKAGE_NAME "com.bilidownloader.qt"
+        QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+        QT_ANDROID_VERSION_CODE 20000
+        QT_ANDROID_MIN_SDK_VERSION 23
+        QT_ANDROID_TARGET_SDK_VERSION 34
+        QT_ANDROID_EXTRA_LIBS
+            "${CMAKE_CURRENT_SOURCE_DIR}/android/openssl/${CMAKE_ANDROID_ARCH_ABI}/libcrypto_3.so;${CMAKE_CURRENT_SOURCE_DIR}/android/openssl/${CMAKE_ANDROID_ARCH_ABI}/libssl_3.so"
+    )
+endif()
+
+install(TARGETS BiliDownloader
+    BUNDLE DESTINATION .
+    RUNTIME DESTINATION bin
+    LIBRARY DESTINATION lib
+)
