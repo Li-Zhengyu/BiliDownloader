@@ -20,6 +20,7 @@ class DownloadManager : public QAbstractListModel
     Q_PROPERTY(int runningCount READ runningCount NOTIFY countsChanged)
     Q_PROPERTY(int activeCount READ activeCount NOTIFY countsChanged)
     Q_PROPERTY(int finishedCount READ finishedCount NOTIFY countsChanged)
+    Q_PROPERTY(int pausedCount READ pausedCount NOTIFY countsChanged)
 
 public:
     enum Roles {
@@ -34,7 +35,7 @@ public:
         OutputRole,
         ModeRole
     };
-    enum State { Waiting = 0, Running = 1, Done = 2, Failed = 3, Canceled = 4 };
+    enum State { Waiting = 0, Running = 1, Done = 2, Failed = 3, Canceled = 4, Paused = 5 };
 
     explicit DownloadManager(QObject *parent = nullptr);
     static DownloadManager *instance();
@@ -46,10 +47,16 @@ public:
     int runningCount() const;
     int activeCount() const;
     int finishedCount() const;
+    int pausedCount() const;
 
     Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode);
     Q_INVOKABLE void cancel(int row);
     Q_INVOKABLE void retry(int row);
+    Q_INVOKABLE void pause(int row);
+    Q_INVOKABLE void resume(int row);
+    Q_INVOKABLE void pauseAll();
+    Q_INVOKABLE void resumeAll();
+    Q_INVOKABLE void removeTask(int row);
     Q_INVOKABLE void clearFinished();
     Q_INVOKABLE QString localOutputDir() const;
 
@@ -78,10 +85,12 @@ private:
         QString error;
         QString output;
         QString tmpDir;
+        QString workFile; // 单文件任务的目标文件，暂停后复用同一路径续传
         QString displayTitle() const;
     };
 
     int rowOf(const QString &id) const;
+    void abortTaskIO(const QString &id);
     void pump();
     void startTask(int row);
     void handlePlayUrl(const QString &id, bool ok, const QVariantMap &data, const QString &error);

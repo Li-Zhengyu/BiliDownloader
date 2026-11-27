@@ -131,6 +131,8 @@ QVariant DownloadManager::data(const QModelIndex &index, int role) const
             return QStringLiteral("失败");
         case Canceled:
             return QStringLiteral("已取消");
+        case Paused:
+            return QStringLiteral("已暂停");
         }
         return QString();
     }
@@ -157,7 +159,7 @@ QHash<int, QByteArray> DownloadManager::roleNames() const
     return {
         {IdRole, "taskId"},
         {TitleRole, "title"},
-        {StateRole, "state"},
+        {StateRole, "taskState"},
         {StateTextRole, "stateText"},
         {ProgressRole, "progress"},
         {SpeedRole, "speedText"},
@@ -191,6 +193,15 @@ int DownloadManager::finishedCount() const
     int n = 0;
     for (const Task &t : m_tasks)
         if (t.state == Done)
+            ++n;
+    return n;
+}
+
+int DownloadManager::pausedCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Paused)
             ++n;
     return n;
 }
@@ -334,6 +345,9 @@ void DownloadManager::pump()
             break;
         startTask(next);
     }
+#ifdef Q_OS_ANDROID
+    AndroidUtils::setKeepAwake(activeCount() > 0);
+#endif
 }
 
 void DownloadManager::startTask(int row)
@@ -412,7 +426,11 @@ void DownloadManager::handlePlayUrl(const QString &id, bool ok, const QVariantMa
             failTask(id, QStringLiteral("未获取到音频流"));
             return;
         }
-        const QString dest = stagingDir() + QLatin1Char('/') + baseName + QStringLiteral(".m4a");
+        QString dest = m_tasks[row].workFile;
+        if (dest.isEmpty()) {
+            dest = uniquePath(stagingDir(), baseName, QStringLiteral(".m4a"));
+            m_tasks[row].workFile = dest;
+        }
         setTaskState(id, Running, QStringLiteral("下载音频"));
         downloadFile(id, audio.value(QStringLiteral("url")).toString(), dest, 0.0, 1.0, 0,
                      [this, id, dest](bool ok2, const QString &err2) {
@@ -427,7 +445,11 @@ void DownloadManager::handlePlayUrl(const QString &id, bool ok, const QVariantMa
     const QString durl = data.value(QStringLiteral("durl")).toString();
     const QString outDir = stagingDir();
     if (!durl.isEmpty()) {
-        const QString dest = uniquePath(outDir, baseName, QStringLiteral(".mp4"));
+        QString dest = m_tasks[row].workFile;
+        if (dest.isEmpty()) {
+            dest = uniquePath(outDir, baseName, QStringLiteral(".mp4"));
+            m_tasks[row].workFile = dest;
+        }
         setTaskState(id, Running, QStringLiteral("下载视频"));
         downloadFile(id, durl, dest, 0.0, 1.0, 0, [this, id, dest](bool ok2, const QString &err2) {
             if (ok2)
@@ -549,15 +571,16 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
         done(false, QStringLiteral("任务不存在"));
         return;
     }
-    if (m_tasks.at(row).state == Canceled) {
-        done(false, QStringLiteral("已取消"));
+    const int maxAttempts = AppSettings::instance()->retryCount();
+    if (m_tasks.at(row).state != Running) {
+        done(false, QStringLiteral("已中断"));
         return;
     }
 
     QDir().mkpath(QFileInfo(dest).absolutePath());
     auto *file = new QFile(dest);
     qint64 resumeAt = file->exists() ? file->size() : 0;
-    if (resumeAt > 0 && attempt > 2) {
+    if (resumeAt > 0 && attempt > maxAttempts) {
         file->remove();
         resumeAt = 0;
     }
@@ -586,7 +609,7 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
         setProgress(id, lo, hi, resumeAt + received, total > 0 ? total + resumeAt : 0);
     });
     connect(reply, &QNetworkReply::finished, this,
-            [this, id, url, dest, lo, hi, attempt, reply, file, resumeAt, done]() mutable {
+            [this, id, url, dest, lo, hi, attempt, maxAttempts, reply, file, resumeAt, done]() mutable {
         m_replies.remove(id);
         file->write(reply->readAll());
         file->flush();
@@ -602,9 +625,12 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
         const int rowNow = rowOf(id);
         if (rowNow < 0)
             return;
-        if (m_tasks.at(rowNow).state == Canceled) {
-            done(false, QStringLiteral("已取消"));
-            return;
+        {
+            const int st = m_tasks.at(rowNow).state;
+            if (st != Running) {
+                done(false, st == Paused ? QStringLiteral("已暂停") : QStringLiteral("已中断"));
+                return;
+            }
         }
 
         const bool httpOk = status == 0 || status == 200 || status == 206;
@@ -612,7 +638,7 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
             if (resumeAt > 0 && status == 200) {
                 // 服务器忽略了 Range，已追加的内容作废，重新下载
                 QFile::remove(dest);
-                if (attempt < 2) {
+                if (attempt < maxAttempts) {
                     QTimer::singleShot(200, this, [this, id, url, dest, lo, hi, attempt, done] {
                         downloadFile(id, url, dest, lo, hi, attempt + 1, done);
                     });
@@ -629,7 +655,7 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
             return;
         }
 
-        if (attempt < 2) {
+        if (attempt < maxAttempts) {
             QTimer::singleShot(1200, this, [this, id, url, dest, lo, hi, attempt, done] {
                 downloadFile(id, url, dest, lo, hi, attempt + 1, done);
             });
@@ -747,11 +773,15 @@ void DownloadManager::finishTask(const QString &id, const QString &path)
     t.state = Done;
     t.progress = 1.0;
     t.output = path;
+    t.workFile.clear();
     t.speedMBs = 0;
     t.step = QStringLiteral("已完成");
     emit dataChanged(index(row), index(row));
     emit countsChanged();
     emit taskFinished(t.displayTitle(), path);
+#ifdef Q_OS_ANDROID
+    AndroidUtils::notifyFinished(t.displayTitle(), path);
+#endif
     pump();
 }
 
@@ -761,7 +791,7 @@ void DownloadManager::failTask(const QString &id, const QString &error)
     if (row < 0)
         return;
     Task &t = m_tasks[row];
-    if (t.state == Canceled)
+    if (t.state == Canceled || t.state == Paused)
         return;
     t.state = Failed;
     t.error = error;
@@ -773,6 +803,19 @@ void DownloadManager::failTask(const QString &id, const QString &error)
     pump();
 }
 
+void DownloadManager::abortTaskIO(const QString &id)
+{
+    if (auto *reply = m_replies.value(id)) {
+        m_replies.remove(id);
+        reply->abort();
+    }
+    if (auto *proc = m_processes.value(id)) {
+        m_processes.remove(id);
+        proc->kill();
+        proc->deleteLater();
+    }
+}
+
 void DownloadManager::cancel(int row)
 {
     if (row < 0 || row >= m_tasks.size())
@@ -781,16 +824,91 @@ void DownloadManager::cancel(int row)
     if (t.state == Done || t.state == Failed || t.state == Canceled)
         return;
     const QString id = t.id;
-
-    if (auto *reply = m_replies.value(id)) {
-        m_replies.remove(id);
-        reply->abort();
-    }
-    if (auto *proc = m_processes.value(id)) {
-        m_processes.remove(id);
-        proc->kill();
-    }
+    abortTaskIO(id);
     setTaskState(id, Canceled, QStringLiteral("已取消"));
+    pump();
+}
+
+void DownloadManager::pause(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    Task &t = m_tasks[row];
+    if (t.state != Waiting && t.state != Running)
+        return;
+    const QString id = t.id;
+    abortTaskIO(id);
+    t.state = Paused;
+    t.speedMBs = 0;
+    t.step = QStringLiteral("已暂停");
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::resume(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    Task &t = m_tasks[row];
+    if (t.state != Paused)
+        return;
+    t.state = Waiting;
+    t.progress = 0;
+    t.bytes = 0;
+    t.totalBytes = 0;
+    t.speedMBs = 0;
+    t.step = QStringLiteral("等待中");
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::pauseAll()
+{
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        if (m_tasks.at(i).state == Waiting || m_tasks.at(i).state == Running) {
+            abortTaskIO(m_tasks.at(i).id);
+            m_tasks[i].state = Paused;
+            m_tasks[i].speedMBs = 0;
+            m_tasks[i].step = QStringLiteral("已暂停");
+            emit dataChanged(index(i), index(i));
+        }
+    }
+    emit countsChanged();
+#ifdef Q_OS_ANDROID
+    AndroidUtils::setKeepAwake(activeCount() > 0);
+#endif
+}
+
+void DownloadManager::resumeAll()
+{
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        if (m_tasks.at(i).state == Paused) {
+            m_tasks[i].state = Waiting;
+            m_tasks[i].progress = 0;
+            m_tasks[i].bytes = 0;
+            m_tasks[i].totalBytes = 0;
+            m_tasks[i].step = QStringLiteral("等待中");
+            emit dataChanged(index(i), index(i));
+        }
+    }
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::removeTask(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    const Task t = m_tasks.at(row);
+    abortTaskIO(t.id);
+    if (!t.tmpDir.isEmpty())
+        QDir(t.tmpDir).removeRecursively();
+    beginRemoveRows(QModelIndex(), row, row);
+    m_tasks.removeAt(row);
+    endRemoveRows();
+    emit countsChanged();
     pump();
 }
 
@@ -825,4 +943,7 @@ void DownloadManager::clearFinished()
         }
     }
     emit countsChanged();
+#ifdef Q_OS_ANDROID
+    AndroidUtils::setKeepAwake(activeCount() > 0);
+#endif
 }
