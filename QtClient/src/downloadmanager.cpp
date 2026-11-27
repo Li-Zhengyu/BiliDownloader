@@ -15,6 +15,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QUrl>
@@ -95,6 +96,48 @@ DownloadManager::DownloadManager(QObject *parent)
     : QAbstractListModel(parent)
     , m_nam(new QNetworkAccessManager(this))
 {
+    restoreHistory();
+}
+
+void DownloadManager::restoreHistory()
+{
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    const QJsonArray arr = QJsonDocument::fromJson(
+        s.value(QStringLiteral("downloadHistory")).toByteArray()).array();
+    for (const QJsonValue &v : arr) {
+        const QJsonObject o = v.toObject();
+        const QString output = o.value(QStringLiteral("output")).toString();
+        if (output.isEmpty())
+            continue;
+        Task t;
+        t.id = QStringLiteral("h%1").arg(++m_sequence);
+        t.title = o.value(QStringLiteral("title")).toString();
+        t.part = o.value(QStringLiteral("part")).toString();
+        t.output = output;
+        t.state = Done;
+        t.progress = 1.0;
+        t.step = QStringLiteral("已完成");
+        m_tasks.append(t);
+    }
+}
+
+void DownloadManager::persistHistory()
+{
+    QJsonArray arr;
+    for (const Task &t : m_tasks) {
+        if (t.state != Done || t.output.isEmpty())
+            continue;
+        QJsonObject o;
+        o[QStringLiteral("title")] = t.title;
+        o[QStringLiteral("part")] = t.part;
+        o[QStringLiteral("output")] = t.output;
+        arr.append(o);
+    }
+    // 只保留最近 60 条
+    while (arr.size() > 60)
+        arr.removeFirst();
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    s.setValue(QStringLiteral("downloadHistory"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
 }
 
 DownloadManager *DownloadManager::instance()
@@ -824,6 +867,7 @@ void DownloadManager::finishTask(const QString &id, const QString &path)
     emit dataChanged(index(row), index(row));
     emit countsChanged();
     emit taskFinished(t.displayTitle(), path);
+    persistHistory();
 #ifdef Q_OS_ANDROID
     AndroidUtils::notifyFinished(t.displayTitle(), path);
 #endif
@@ -954,6 +998,7 @@ void DownloadManager::removeTask(int row)
     m_tasks.removeAt(row);
     endRemoveRows();
     emit countsChanged();
+    persistHistory();
     pump();
 }
 
@@ -1005,6 +1050,7 @@ void DownloadManager::clearFinished()
         }
     }
     emit countsChanged();
+    persistHistory();
 #ifdef Q_OS_ANDROID
     AndroidUtils::setKeepAwake(activeCount() > 0);
 #endif
