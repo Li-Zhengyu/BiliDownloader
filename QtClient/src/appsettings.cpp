@@ -70,11 +70,21 @@ void AppSettings::setMaxParallel(int n)
 QString AppSettings::defaultOutputDir()
 {
 #if defined(Q_OS_ANDROID)
-    return QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QStringLiteral("/B站视频");
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+           + QStringLiteral("/downloads");
 #elif defined(Q_OS_WIN)
     return QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/B站视频");
 #else
     return QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) + QStringLiteral("/B站视频");
+#endif
+}
+
+QString AppSettings::displayOutputDir() const
+{
+#if defined(Q_OS_ANDROID)
+    return QStringLiteral("Download/B站视频");
+#else
+    return m_outputDir;
 #endif
 }
 

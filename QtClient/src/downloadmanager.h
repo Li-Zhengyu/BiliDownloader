@@ -1,0 +1,107 @@
+#pragma once
+
+#include <QAbstractListModel>
+#include <QHash>
+#include <QList>
+#include <QNetworkAccessManager>
+#include <QObject>
+#include <QVariantList>
+#include <QVariantMap>
+
+#include <functional>
+
+class QNetworkReply;
+class QProcess;
+
+/// 下载任务队列（列表模型，可直接作为 QML ListView 的 model）
+class DownloadManager : public QAbstractListModel
+{
+    Q_OBJECT
+    Q_PROPERTY(int runningCount READ runningCount NOTIFY countsChanged)
+    Q_PROPERTY(int activeCount READ activeCount NOTIFY countsChanged)
+    Q_PROPERTY(int finishedCount READ finishedCount NOTIFY countsChanged)
+
+public:
+    enum Roles {
+        IdRole = Qt::UserRole + 1,
+        TitleRole,
+        StateRole,
+        StateTextRole,
+        ProgressRole,
+        SpeedRole,
+        StepRole,
+        ErrorRole,
+        OutputRole,
+        ModeRole
+    };
+    enum State { Waiting = 0, Running = 1, Done = 2, Failed = 3, Canceled = 4 };
+
+    explicit DownloadManager(QObject *parent = nullptr);
+    static DownloadManager *instance();
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    int runningCount() const;
+    int activeCount() const;
+    int finishedCount() const;
+
+    Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode);
+    Q_INVOKABLE void cancel(int row);
+    Q_INVOKABLE void retry(int row);
+    Q_INVOKABLE void clearFinished();
+    Q_INVOKABLE QString localOutputDir() const;
+
+signals:
+    void countsChanged();
+    void taskFinished(const QString &title, const QString &path);
+    void taskFailed(const QString &title, const QString &error);
+    void message(const QString &text, bool error);
+
+private:
+    struct Task {
+        QString id;
+        QString bvid;
+        qint64 cid = 0;
+        QString title;
+        QString part;
+        int mode = 0; // 0 视频 1 音频 2 字幕 3 合集
+        int state = Waiting;
+        double progress = 0;
+        qint64 bytes = 0;
+        qint64 totalBytes = 0;
+        qint64 lastBytes = 0;
+        qint64 lastTick = 0;
+        double speedMBs = 0;
+        QString step;
+        QString error;
+        QString output;
+        QString tmpDir;
+        QString displayTitle() const;
+    };
+
+    int rowOf(const QString &id) const;
+    void pump();
+    void startTask(int row);
+    void handlePlayUrl(const QString &id, bool ok, const QVariantMap &data, const QString &error);
+    void handleSubtitles(const QString &id, bool ok, const QVariantList &list, const QString &error);
+    void downloadFile(const QString &id, const QString &url, const QString &dest,
+                      double lo, double hi, int attempt, std::function<void(bool, QString)> done);
+    void mergeFiles(const QString &id, const QString &vPath, const QString &aPath);
+    void finishTask(const QString &id, const QString &path);
+    void failTask(const QString &id, const QString &error);
+    void setTaskState(const QString &id, int state, const QString &step);
+    void setProgress(const QString &id, double lo, double hi, qint64 bytes, qint64 total);
+    void publishAndFinish(const QString &id, const QString &path);
+    QString stagingDir() const;
+    static QString sanitize(const QString &name);
+    static QString ffmpegPath();
+    static QVariantMap pickStream(const QVariantList &list, bool audio);
+
+    QList<Task> m_tasks;
+    QNetworkAccessManager *m_nam = nullptr;
+    QHash<QString, QNetworkReply *> m_replies;
+    QHash<QString, QProcess *> m_processes;
+    int m_sequence = 0;
+};

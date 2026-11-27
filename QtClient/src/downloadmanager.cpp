@@ -1,0 +1,828 @@
+#include "downloadmanager.h"
+
+#include "appsettings.h"
+#include "biliclient.h"
+
+#include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTimer>
+#include <QUrl>
+
+#ifdef Q_OS_ANDROID
+#include "androidutils.h"
+#endif
+
+namespace {
+
+QString uniquePath(const QString &dir, const QString &base, const QString &ext)
+{
+    QString path = dir + QLatin1Char('/') + base + ext;
+    int i = 2;
+    while (QFile::exists(path) && i < 500)
+        path = dir + QLatin1Char('/') + base + QStringLiteral(" (%1)").arg(i++) + ext;
+    return path;
+}
+
+QString srtTime(double seconds)
+{
+    if (seconds < 0)
+        seconds = 0;
+    const int total = static_cast<int>(seconds * 1000.0 + 0.5);
+    const int ms = total % 1000;
+    const int s = total / 1000 % 60;
+    const int m = total / 60000 % 60;
+    const int h = total / 3600000;
+    return QStringLiteral("%1:%2:%3,%4")
+        .arg(h, 2, 10, QLatin1Char('0'))
+        .arg(m, 2, 10, QLatin1Char('0'))
+        .arg(s, 2, 10, QLatin1Char('0'))
+        .arg(ms, 3, 10, QLatin1Char('0'));
+}
+
+QString jsonToSrt(const QByteArray &json)
+{
+    const QJsonArray body = QJsonDocument::fromJson(json).object().value(QStringLiteral("body")).toArray();
+    QString out;
+    int index = 1;
+    for (const QJsonValue &v : body) {
+        const QJsonObject item = v.toObject();
+        const QString text = item.value(QStringLiteral("content")).toString().trimmed();
+        if (text.isEmpty())
+            continue;
+        out += QString::number(index++) + QLatin1Char('\n');
+        out += srtTime(item.value(QStringLiteral("from")).toDouble())
+               + QStringLiteral(" --> ")
+               + srtTime(item.value(QStringLiteral("to")).toDouble()) + QLatin1Char('\n');
+        out += text + QStringLiteral("\n\n");
+    }
+    return out;
+}
+
+bool isPcdn(const QString &url)
+{
+    const QUrl u(url);
+    const int port = u.port();
+    return port != -1 && port != 80 && port != 443;
+}
+
+double bandwidthOf(const QVariantMap &m)
+{
+    return m.value(QStringLiteral("bandwidth")).toDouble();
+}
+
+} // namespace
+
+QString DownloadManager::Task::displayTitle() const
+{
+    const QString p = part.trimmed();
+    if (p.isEmpty() || p == title.trimmed())
+        return title.trimmed();
+    return title.trimmed() + QStringLiteral(" - ") + p;
+}
+
+DownloadManager::DownloadManager(QObject *parent)
+    : QAbstractListModel(parent)
+    , m_nam(new QNetworkAccessManager(this))
+{
+}
+
+DownloadManager *DownloadManager::instance()
+{
+    static DownloadManager inst;
+    return &inst;
+}
+
+int DownloadManager::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : m_tasks.size();
+}
+
+QVariant DownloadManager::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_tasks.size())
+        return {};
+    const Task &t = m_tasks.at(index.row());
+    switch (role) {
+    case IdRole:
+        return t.id;
+    case TitleRole:
+        return t.displayTitle();
+    case StateRole:
+        return t.state;
+    case StateTextRole: {
+        switch (t.state) {
+        case Waiting:
+            return QStringLiteral("等待中");
+        case Running:
+            return QStringLiteral("%1%").arg(int(t.progress * 100));
+        case Done:
+            return QStringLiteral("已完成");
+        case Failed:
+            return QStringLiteral("失败");
+        case Canceled:
+            return QStringLiteral("已取消");
+        }
+        return QString();
+    }
+    case ProgressRole:
+        return t.progress;
+    case SpeedRole:
+        if (t.state == Running && t.speedMBs > 0.01)
+            return QStringLiteral("%1 MB/s").arg(t.speedMBs, 0, 'f', 2);
+        return QString();
+    case StepRole:
+        return t.step;
+    case ErrorRole:
+        return t.error;
+    case OutputRole:
+        return t.output;
+    case ModeRole:
+        return t.mode;
+    }
+    return {};
+}
+
+QHash<int, QByteArray> DownloadManager::roleNames() const
+{
+    return {
+        {IdRole, "taskId"},
+        {TitleRole, "title"},
+        {StateRole, "state"},
+        {StateTextRole, "stateText"},
+        {ProgressRole, "progress"},
+        {SpeedRole, "speedText"},
+        {StepRole, "step"},
+        {ErrorRole, "error"},
+        {OutputRole, "outputPath"},
+        {ModeRole, "mode"},
+    };
+}
+
+int DownloadManager::runningCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Running)
+            ++n;
+    return n;
+}
+
+int DownloadManager::activeCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Waiting || t.state == Running)
+            ++n;
+    return n;
+}
+
+int DownloadManager::finishedCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Done)
+            ++n;
+    return n;
+}
+
+QString DownloadManager::localOutputDir() const
+{
+    return stagingDir();
+}
+
+int DownloadManager::rowOf(const QString &id) const
+{
+    for (int i = 0; i < m_tasks.size(); ++i)
+        if (m_tasks.at(i).id == id)
+            return i;
+    return -1;
+}
+
+QString DownloadManager::stagingDir() const
+{
+#ifdef Q_OS_ANDROID
+    QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                  + QStringLiteral("/downloads");
+#else
+    QString dir = AppSettings::instance()->outputDir();
+#endif
+    QDir().mkpath(dir);
+    return dir;
+}
+
+QString DownloadManager::sanitize(const QString &name)
+{
+    QString out = name;
+    static const QString invalid = QStringLiteral("\\/:*?\"<>|\r\n\t");
+    for (const QChar &c : invalid)
+        out.replace(c, QLatin1Char('_'));
+    out = out.simplified();
+    if (out.size() > 110)
+        out = out.left(110);
+    if (out.isEmpty())
+        out = QStringLiteral("video");
+    return out;
+}
+
+QString DownloadManager::ffmpegPath()
+{
+#ifdef Q_OS_ANDROID
+    return {};
+#else
+    const QString found = QStandardPaths::findExecutable(QStringLiteral("ffmpeg"));
+    if (!found.isEmpty())
+        return found;
+    const QStringList candidates = {
+        qEnvironmentVariable("LOCALAPPDATA") + QStringLiteral("/BiliDownloader/ffmpeg/ffmpeg.exe"),
+        QCoreApplication::applicationDirPath() + QStringLiteral("/ffmpeg.exe"),
+        QStringLiteral("C:/ffmpeg/bin/ffmpeg.exe"),
+    };
+    for (const QString &c : candidates)
+        if (QFileInfo::exists(c))
+            return c;
+    return {};
+#endif
+}
+
+QVariantMap DownloadManager::pickStream(const QVariantList &list, bool audio)
+{
+    if (list.isEmpty())
+        return {};
+    QVariantMap best;
+    double bestScore = -1;
+    for (const QVariant &v : list) {
+        const QVariantMap m = v.toMap();
+        const QString url = m.value(QStringLiteral("url")).toString();
+        if (url.isEmpty())
+            continue;
+        double score = 1.0;
+        if (isPcdn(url))
+            score -= 0.9;
+        if (url.contains(QStringLiteral("upos-sz")))
+            score += 0.5;
+        if (audio) {
+            score += bandwidthOf(m) / 1e7;
+        } else {
+            const QString codecs = m.value(QStringLiteral("codecs")).toString();
+            if (codecs.contains(QStringLiteral("avc1")))
+                score += 0.4;
+            score += m.value(QStringLiteral("height")).toInt() / 10000.0;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = m;
+        }
+    }
+    return best;
+}
+
+void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages, int mode)
+{
+    if (pages.isEmpty())
+        return;
+
+    const QString title = info.value(QStringLiteral("title")).toString();
+    const QString infoBvid = info.value(QStringLiteral("bvid")).toString();
+    const int quality = AppSettings::instance()->quality();
+    const bool many = pages.size() > 1;
+
+    const int first = m_tasks.size();
+    beginInsertRows(QModelIndex(), first, first + pages.size() - 1);
+    for (const QVariant &v : pages) {
+        const QVariantMap p = v.toMap();
+        Task t;
+        t.id = QStringLiteral("%1-%2").arg(++m_sequence).arg(QDateTime::currentMSecsSinceEpoch() % 100000);
+        t.bvid = p.value(QStringLiteral("bvid")).toString();
+        if (t.bvid.isEmpty())
+            t.bvid = infoBvid;
+        t.cid = p.value(QStringLiteral("cid")).toLongLong();
+        t.title = title;
+        t.part = many ? p.value(QStringLiteral("part")).toString() : QString();
+        t.mode = mode;
+        t.state = Waiting;
+        t.step = QStringLiteral("等待中");
+        Q_UNUSED(quality);
+        m_tasks.append(t);
+    }
+    endInsertRows();
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::pump()
+{
+    const int maxParallel = AppSettings::instance()->maxParallel();
+    while (runningCount() < maxParallel) {
+        int next = -1;
+        for (int i = 0; i < m_tasks.size(); ++i) {
+            if (m_tasks.at(i).state == Waiting) {
+                next = i;
+                break;
+            }
+        }
+        if (next < 0)
+            break;
+        startTask(next);
+    }
+}
+
+void DownloadManager::startTask(int row)
+{
+    Task &t = m_tasks[row];
+    t.state = Running;
+    t.progress = 0;
+    t.bytes = 0;
+    t.totalBytes = 0;
+    t.lastBytes = 0;
+    t.lastTick = 0;
+    t.speedMBs = 0;
+    t.error.clear();
+    t.output.clear();
+    t.step = QStringLiteral("获取播放地址");
+    t.tmpDir = stagingDir() + QStringLiteral("/.tmp_") + t.id;
+    QDir().mkpath(t.tmpDir);
+
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+
+    const QString id = t.id;
+    const int qn = AppSettings::instance()->quality();
+    const bool audioOnly = t.mode == 1;
+
+    if (t.mode == 2) {
+        BiliClient::instance()->fetchSubtitles(t.bvid, t.cid, [this, id](bool ok, const QVariantList &list, const QString &err) {
+            handleSubtitles(id, ok, list, err);
+        });
+        return;
+    }
+
+#ifdef Q_OS_ANDROID
+    const bool preferSingle = true;
+#else
+    const bool preferSingle = false;
+#endif
+
+    BiliClient::instance()->fetchPlayUrl(t.bvid, t.cid, qn, audioOnly, preferSingle,
+                                         [this, id](bool ok, const QVariantMap &data, const QString &err) {
+        handlePlayUrl(id, ok, data, err);
+    });
+}
+
+void DownloadManager::setTaskState(const QString &id, int state, const QString &step)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Task &t = m_tasks[row];
+    t.state = state;
+    if (!step.isNull())
+        t.step = step;
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+}
+
+void DownloadManager::handlePlayUrl(const QString &id, bool ok, const QVariantMap &data, const QString &error)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    if (m_tasks.at(row).state != Running)
+        return;
+    if (!ok) {
+        failTask(id, error);
+        return;
+    }
+
+    const Task t = m_tasks.at(row);
+    const QString baseName = sanitize(t.displayTitle());
+
+    if (t.mode == 1) {
+        const QVariantMap audio = pickStream(data.value(QStringLiteral("audio")).toList(), true);
+        if (audio.isEmpty()) {
+            failTask(id, QStringLiteral("未获取到音频流"));
+            return;
+        }
+        const QString dest = stagingDir() + QLatin1Char('/') + baseName + QStringLiteral(".m4a");
+        setTaskState(id, Running, QStringLiteral("下载音频"));
+        downloadFile(id, audio.value(QStringLiteral("url")).toString(), dest, 0.0, 1.0, 0,
+                     [this, id, dest](bool ok2, const QString &err2) {
+            if (ok2)
+                publishAndFinish(id, dest);
+            else
+                failTask(id, err2);
+        });
+        return;
+    }
+
+    const QString durl = data.value(QStringLiteral("durl")).toString();
+    const QString outDir = stagingDir();
+    if (!durl.isEmpty()) {
+        const QString dest = uniquePath(outDir, baseName, QStringLiteral(".mp4"));
+        setTaskState(id, Running, QStringLiteral("下载视频"));
+        downloadFile(id, durl, dest, 0.0, 1.0, 0, [this, id, dest](bool ok2, const QString &err2) {
+            if (ok2)
+                publishAndFinish(id, dest);
+            else
+                failTask(id, err2);
+        });
+        return;
+    }
+
+    const QVariantMap video = pickStream(data.value(QStringLiteral("video")).toList(), false);
+    const QVariantMap audio = pickStream(data.value(QStringLiteral("audio")).toList(), true);
+    if (video.isEmpty() || audio.isEmpty()) {
+        failTask(id, QStringLiteral("未获取到可用音视频流"));
+        return;
+    }
+    if (ffmpegPath().isEmpty()) {
+        failTask(id, QStringLiteral("该画质需要音视频合流，但未找到 ffmpeg。请改用 1080P 单文件下载或安装 ffmpeg。"));
+        return;
+    }
+
+    const QString vPath = t.tmpDir + QStringLiteral("/video.m4s");
+    const QString aPath = t.tmpDir + QStringLiteral("/audio.m4s");
+    setTaskState(id, Running, QStringLiteral("下载视频流"));
+    downloadFile(id, video.value(QStringLiteral("url")).toString(), vPath, 0.0, 0.7, 0,
+                 [this, id, aPath, audio](bool okV, const QString &errV) {
+        if (!okV) {
+            failTask(id, errV);
+            return;
+        }
+        setTaskState(id, Running, QStringLiteral("下载音频流"));
+        downloadFile(id, audio.value(QStringLiteral("url")).toString(), aPath, 0.7, 0.95, 0,
+                     [this, id](bool okA, const QString &errA) {
+            if (!okA) {
+                failTask(id, errA);
+                return;
+            }
+            const int rowNow = rowOf(id);
+            if (rowNow < 0)
+                return;
+            const Task cur = m_tasks.at(rowNow);
+            mergeFiles(id, cur.tmpDir + QStringLiteral("/video.m4s"),
+                       cur.tmpDir + QStringLiteral("/audio.m4s"));
+        });
+    });
+}
+
+void DownloadManager::handleSubtitles(const QString &id, bool ok, const QVariantList &list, const QString &error)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_tasks.at(row).state != Running)
+        return;
+    if (!ok) {
+        failTask(id, error);
+        return;
+    }
+
+    QVariantMap chosen;
+    for (const QVariant &v : list) {
+        const QVariantMap m = v.toMap();
+        const QString lan = m.value(QStringLiteral("lan")).toString();
+        if (lan == QStringLiteral("zh-Hans") || lan == QStringLiteral("zh-CN")) {
+            chosen = m;
+            break;
+        }
+    }
+    if (chosen.isEmpty()) {
+        for (const QVariant &v : list) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("zh"))) {
+                chosen = m;
+                break;
+            }
+        }
+    }
+    if (chosen.isEmpty())
+        chosen = list.first().toMap();
+
+    const Task t = m_tasks.at(row);
+    const QString baseName = sanitize(t.displayTitle());
+    const QString jsonPath = t.tmpDir + QStringLiteral("/subtitle.json");
+    setTaskState(id, Running, QStringLiteral("下载字幕"));
+    downloadFile(id, chosen.value(QStringLiteral("url")).toString(), jsonPath, 0.0, 0.9, 0,
+                 [this, id, jsonPath, baseName](bool ok2, const QString &err2) {
+        if (!ok2) {
+            failTask(id, err2);
+            return;
+        }
+        QFile f(jsonPath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            failTask(id, QStringLiteral("读取字幕失败"));
+            return;
+        }
+        const QString srt = jsonToSrt(f.readAll());
+        f.close();
+        if (srt.isEmpty()) {
+            failTask(id, QStringLiteral("字幕内容为空"));
+            return;
+        }
+        const QString dest = uniquePath(stagingDir(), baseName, QStringLiteral(".srt"));
+        QFile out(dest);
+        if (!out.open(QIODevice::WriteOnly)) {
+            failTask(id, QStringLiteral("无法写入字幕文件"));
+            return;
+        }
+        out.write(srt.toUtf8());
+        out.close();
+        QFile::remove(jsonPath);
+        publishAndFinish(id, dest);
+    });
+}
+
+void DownloadManager::downloadFile(const QString &id, const QString &url, const QString &dest,
+                                   double lo, double hi, int attempt,
+                                   std::function<void(bool, QString)> done)
+{
+    const int row = rowOf(id);
+    if (row < 0) {
+        done(false, QStringLiteral("任务不存在"));
+        return;
+    }
+    if (m_tasks.at(row).state == Canceled) {
+        done(false, QStringLiteral("已取消"));
+        return;
+    }
+
+    QDir().mkpath(QFileInfo(dest).absolutePath());
+    auto *file = new QFile(dest);
+    qint64 resumeAt = file->exists() ? file->size() : 0;
+    if (resumeAt > 0 && attempt > 2) {
+        file->remove();
+        resumeAt = 0;
+    }
+    if (!file->open(resumeAt > 0 ? QIODevice::Append : QIODevice::WriteOnly)) {
+        delete file;
+        done(false, QStringLiteral("无法写入文件：%1").arg(dest));
+        return;
+    }
+
+    QNetworkRequest req{QUrl(url)};
+    req.setRawHeader("User-Agent", BiliClient::userAgent().toUtf8());
+    req.setRawHeader("Referer", BiliClient::referer().toUtf8());
+    req.setRawHeader("Cookie", BiliClient::instance()->cookieHeader().toUtf8());
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
+    if (resumeAt > 0)
+        req.setRawHeader("Range", "bytes=" + QByteArray::number(resumeAt) + "-");
+
+    QNetworkReply *reply = m_nam->get(req);
+    m_replies.insert(id, reply);
+
+    connect(reply, &QNetworkReply::readyRead, this, [reply, file] {
+        file->write(reply->readAll());
+    });
+    connect(reply, &QNetworkReply::downloadProgress, this,
+            [this, id, lo, hi, resumeAt](qint64 received, qint64 total) {
+        setProgress(id, lo, hi, resumeAt + received, total > 0 ? total + resumeAt : 0);
+    });
+    connect(reply, &QNetworkReply::finished, this,
+            [this, id, url, dest, lo, hi, attempt, reply, file, resumeAt, done]() mutable {
+        m_replies.remove(id);
+        file->write(reply->readAll());
+        file->flush();
+        const qint64 written = file->size();
+        file->close();
+        delete file;
+
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const bool netOk = reply->error() == QNetworkReply::NoError;
+        const QString netError = reply->errorString();
+        reply->deleteLater();
+
+        const int rowNow = rowOf(id);
+        if (rowNow < 0)
+            return;
+        if (m_tasks.at(rowNow).state == Canceled) {
+            done(false, QStringLiteral("已取消"));
+            return;
+        }
+
+        const bool httpOk = status == 0 || status == 200 || status == 206;
+        if (netOk && httpOk) {
+            if (resumeAt > 0 && status == 200) {
+                // 服务器忽略了 Range，已追加的内容作废，重新下载
+                QFile::remove(dest);
+                if (attempt < 2) {
+                    QTimer::singleShot(200, this, [this, id, url, dest, lo, hi, attempt, done] {
+                        downloadFile(id, url, dest, lo, hi, attempt + 1, done);
+                    });
+                } else {
+                    done(false, QStringLiteral("断点续传失败"));
+                }
+                return;
+            }
+            if (written <= 0) {
+                done(false, QStringLiteral("下载内容为空"));
+                return;
+            }
+            done(true, QString());
+            return;
+        }
+
+        if (attempt < 2) {
+            QTimer::singleShot(1200, this, [this, id, url, dest, lo, hi, attempt, done] {
+                downloadFile(id, url, dest, lo, hi, attempt + 1, done);
+            });
+            return;
+        }
+        done(false, netOk ? QStringLiteral("下载失败（HTTP %1）").arg(status) : netError);
+    });
+}
+
+void DownloadManager::setProgress(const QString &id, double lo, double hi, qint64 bytes, qint64 total)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Task &t = m_tasks[row];
+    if (t.state != Running)
+        return;
+
+    const double frac = total > 0 ? qBound(0.0, double(bytes) / double(total), 1.0) : 0.0;
+    t.progress = lo + (hi - lo) * frac;
+    t.bytes = bytes;
+    t.totalBytes = total;
+
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (t.lastTick == 0) {
+        t.lastTick = now;
+        t.lastBytes = bytes;
+    } else if (now - t.lastTick >= 600) {
+        const double dt = (now - t.lastTick) / 1000.0;
+        const double deltaMB = double(bytes - t.lastBytes) / (1024.0 * 1024.0);
+        if (dt > 0)
+            t.speedMBs = qMax(0.0, deltaMB / dt);
+        t.lastTick = now;
+        t.lastBytes = bytes;
+    }
+    emit dataChanged(index(row), index(row), {ProgressRole, SpeedRole, StateTextRole});
+}
+
+void DownloadManager::mergeFiles(const QString &id, const QString &vPath, const QString &aPath)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    const QString exe = ffmpegPath();
+    if (exe.isEmpty()) {
+        failTask(id, QStringLiteral("未找到 ffmpeg，无法合流"));
+        return;
+    }
+
+    setTaskState(id, Running, QStringLiteral("合并音视频"));
+    const Task t = m_tasks.at(row);
+    const QString outPath = uniquePath(stagingDir(), sanitize(t.displayTitle()), QStringLiteral(".mp4"));
+
+    auto *proc = new QProcess(this);
+    m_processes.insert(id, proc);
+    proc->setProcessChannelMode(QProcess::MergedChannels);
+    connect(proc, &QProcess::finished, this,
+            [this, id, proc, outPath, vPath, aPath](int exitCode, QProcess::ExitStatus status) {
+        m_processes.remove(id);
+        const QString log = QString::fromUtf8(proc->readAll()).right(400);
+        proc->deleteLater();
+
+        const int rowNow = rowOf(id);
+        if (rowNow < 0)
+            return;
+        if (m_tasks.at(rowNow).state == Canceled)
+            return;
+
+        if (status == QProcess::NormalExit && exitCode == 0 && QFileInfo::exists(outPath)) {
+            QFile::remove(vPath);
+            QFile::remove(aPath);
+            publishAndFinish(id, outPath);
+        } else {
+            failTask(id, QStringLiteral("合流失败：%1").arg(log.trimmed()));
+        }
+    });
+    proc->start(exe, {QStringLiteral("-y"), QStringLiteral("-i"), vPath,
+                      QStringLiteral("-i"), aPath,
+                      QStringLiteral("-c"), QStringLiteral("copy"),
+                      QStringLiteral("-movflags"), QStringLiteral("+faststart"), outPath});
+}
+
+void DownloadManager::publishAndFinish(const QString &id, const QString &path)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_tasks.at(row).state != Running)
+        return;
+    const QString tmpDir = m_tasks.at(row).tmpDir;
+
+#ifdef Q_OS_ANDROID
+    const QString name = QFileInfo(path).fileName();
+    const QString published = AndroidUtils::publishToDownloads(path, name, QStringLiteral("B站视频"));
+    if (!published.isEmpty()) {
+        QFile::remove(path);
+        if (!tmpDir.isEmpty())
+            QDir(tmpDir).removeRecursively();
+        finishTask(id, published);
+        return;
+    }
+#endif
+
+    if (!tmpDir.isEmpty())
+        QDir(tmpDir).removeRecursively();
+    finishTask(id, path);
+}
+
+void DownloadManager::finishTask(const QString &id, const QString &path)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Task &t = m_tasks[row];
+    if (t.state == Canceled)
+        return;
+    t.state = Done;
+    t.progress = 1.0;
+    t.output = path;
+    t.speedMBs = 0;
+    t.step = QStringLiteral("已完成");
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    emit taskFinished(t.displayTitle(), path);
+    pump();
+}
+
+void DownloadManager::failTask(const QString &id, const QString &error)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Task &t = m_tasks[row];
+    if (t.state == Canceled)
+        return;
+    t.state = Failed;
+    t.error = error;
+    t.speedMBs = 0;
+    t.step = QStringLiteral("失败");
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    emit taskFailed(t.displayTitle(), error);
+    pump();
+}
+
+void DownloadManager::cancel(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    const Task &t = m_tasks.at(row);
+    if (t.state == Done || t.state == Failed || t.state == Canceled)
+        return;
+    const QString id = t.id;
+
+    if (auto *reply = m_replies.value(id)) {
+        m_replies.remove(id);
+        reply->abort();
+    }
+    if (auto *proc = m_processes.value(id)) {
+        m_processes.remove(id);
+        proc->kill();
+    }
+    setTaskState(id, Canceled, QStringLiteral("已取消"));
+    pump();
+}
+
+void DownloadManager::retry(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    Task &t = m_tasks[row];
+    if (t.state != Failed && t.state != Canceled)
+        return;
+    t.state = Waiting;
+    t.progress = 0;
+    t.bytes = 0;
+    t.totalBytes = 0;
+    t.speedMBs = 0;
+    t.error.clear();
+    t.output.clear();
+    t.step = QStringLiteral("等待中");
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::clearFinished()
+{
+    for (int i = m_tasks.size() - 1; i >= 0; --i) {
+        if (m_tasks.at(i).state == Done || m_tasks.at(i).state == Failed
+            || m_tasks.at(i).state == Canceled) {
+            beginRemoveRows(QModelIndex(), i, i);
+            m_tasks.removeAt(i);
+            endRemoveRows();
+        }
+    }
+    emit countsChanged();
+}
