@@ -427,6 +427,7 @@ void BiliClient::fetchSeasonSeries(const QVariantMap &info, long long mid, long 
                 m[QStringLiteral("page")] = accum->size() + 1;
                 m[QStringLiteral("part")] = a.value(QStringLiteral("title")).toString();
                 m[QStringLiteral("duration")] = a.value(QStringLiteral("duration")).toInt();
+                m[QStringLiteral("cover")] = a.value(QStringLiteral("cover")).toString();
                 m[QStringLiteral("checked")] = true;
                 accum->append(m);
             }
