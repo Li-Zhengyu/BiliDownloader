@@ -68,6 +68,31 @@ Window {
         BiliClient.parse(text);
     }
 
+    function selectedPages() {
+        var arr = [];
+        for (var i = 0; i < pageModel.count; i++) {
+            var p = pageModel.get(i);
+            if (p.checked)
+                arr.push({ bvid: p.bvid, cid: p.cid, part: p.part });
+        }
+        return arr;
+    }
+
+    function startDownload() {
+        if (!root.info) {
+            toast("请先解析视频");
+            return;
+        }
+        var pages = root.selectedPages();
+        if (pages.length === 0) {
+            toast("请至少选择一个分P");
+            return;
+        }
+        DownloadManager.enqueue(root.info, pages, AppSettings.mode);
+        toast("已加入下载队列 · " + pages.length + " 个任务");
+        taskPopup.open();
+    }
+
     function applyInfo(data) {
         root.info = data;
         pageModel.clear();
@@ -99,6 +124,13 @@ Window {
             root.setStatus(message, true);
             toast(message);
         }
+        function onLoginMessage(message, error) { root.toast(message); }
+    }
+
+    Connections {
+        target: DownloadManager
+        function onTaskFinished(title, path) { root.toast("下载完成 · " + title); }
+        function onTaskFailed(title, error) { root.toast("下载失败 · " + title + " · " + error); }
     }
 
     Timer {
@@ -165,9 +197,51 @@ Window {
                 Item { Layout.fillWidth: true }
 
                 Rectangle {
+                    width: Math.max(76, loginLabel.implicitWidth + 24)
+                    height: 30
+                    radius: 15
+                    color: "#1c2130"
+                    border.color: BiliClient.loggedIn ? cAccent : cBorder
+                    Text {
+                        id: loginLabel
+                        anchors.centerIn: parent
+                        text: BiliClient.loggedIn ? BiliClient.userName : "登录"
+                        color: BiliClient.loggedIn ? cAccent : cSub
+                        font.pixelSize: 11
+                        elide: Text.ElideRight
+                        width: Math.min(implicitWidth, 110)
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: loginPopup.open()
+                    }
+                }
+
+                Rectangle {
+                    width: 76
+                    height: 30
+                    radius: 15
+                    color: "#1c2130"
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
+                        text: "任务 " + DownloadManager.activeCount
+                        color: DownloadManager.activeCount > 0 ? cAccent : cSub
+                        font.pixelSize: 11
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: taskPopup.open()
+                    }
+                }
+
+                Rectangle {
                     width: 84
                     height: 30
                     radius: 15
+                    visible: root.wide
                     color: "#1c2130"
                     border.color: cBorder
                     Text {
@@ -489,13 +563,13 @@ Window {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.toast("下载能力正在接入，下一步即可使用")
+                                    onClicked: root.startDownload()
                                 }
                             }
 
                             Text {
                                 Layout.fillWidth: true
-                                text: "保存到：" + AppSettings.outputDir
+                                text: "保存到：" + AppSettings.displayOutputDir
                                 color: cSub
                                 font.pixelSize: 11
                                 elide: Text.ElideMiddle
@@ -649,10 +723,33 @@ Window {
 
                 Text {
                     Layout.fillWidth: true
-                    text: "保存目录：" + AppSettings.outputDir
+                    text: "保存目录：" + AppSettings.displayOutputDir
                     color: cSub
                     font.pixelSize: 11
                     elide: Text.ElideMiddle
+                }
+
+                Rectangle {
+                    width: 62
+                    height: 28
+                    radius: 14
+                    color: settingsHover.hovered ? "#252b38" : "transparent"
+                    border.color: cBorder
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "设置"
+                        color: cSub
+                        font.pixelSize: 11
+                    }
+
+                    HoverHandler { id: settingsHover }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: settingsPopup.open()
+                    }
                 }
 
                 Rectangle {
@@ -704,6 +801,512 @@ Window {
             anchors.centerIn: parent
             color: "#ffffff"
             font.pixelSize: 12
+        }
+    }
+
+    // ================= 任务队列 =================
+    Popup {
+        id: taskPopup
+        width: Math.min(root.width - 32, 680)
+        height: Math.min(root.height - 90, 620)
+        anchors.centerIn: parent
+        modal: true
+        padding: 18
+        background: Rectangle {
+            color: cCard
+            radius: 14
+            border.color: cBorder
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 12
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "下载任务"
+                    color: cText
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+
+                Text {
+                    text: "清理已结束"
+                    color: cAccent
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: DownloadManager.clearFinished()
+                    }
+                }
+
+                Text {
+                    text: "关闭"
+                    color: cSub
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: taskPopup.close()
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: DownloadManager.count === 0
+                text: "还没有下载任务"
+                color: cSub
+                font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter
+                topPadding: 40
+            }
+
+            ListView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                clip: true
+                spacing: 8
+                model: DownloadManager
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                delegate: Rectangle {
+                    width: ListView.view.width
+                    height: 74
+                    radius: 10
+                    color: cCardSoft
+                    border.color: cBorder
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 6
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: title
+                                color: cText
+                                font.pixelSize: 12
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                text: stateText
+                                color: state === 2 ? "#69d08a" : (state === 3 ? "#ff7b8a" : cSub)
+                                font.pixelSize: 11
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 5
+                            radius: 2.5
+                            color: "#252b38"
+
+                            Rectangle {
+                                width: parent.width * Math.max(0, Math.min(1, progress))
+                                height: parent.height
+                                radius: parent.radius
+                                color: state === 2 ? "#69d08a" : cAccent
+                            }
+                        }
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: (state === 3 ? error : step) + (speedText ? "  ·  " + speedText : "")
+                                color: state === 3 ? "#ff7b8a" : cSub
+                                font.pixelSize: 10
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                visible: state === 0 || state === 1 || state === 3 || state === 4
+                                text: (state === 3 || state === 4) ? "重试" : "取消"
+                                color: (state === 3 || state === 4) ? cAccent : cSub
+                                font.pixelSize: 11
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: {
+                                        if (state === 3 || state === 4)
+                                            DownloadManager.retry(index);
+                                        else
+                                            DownloadManager.cancel(index);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= 登录 =================
+    Popup {
+        id: loginPopup
+        width: Math.min(root.width - 40, 440)
+        height: loginCol.implicitHeight + 40
+        anchors.centerIn: parent
+        modal: true
+        padding: 20
+        background: Rectangle {
+            color: cCard
+            radius: 14
+            border.color: cBorder
+        }
+
+        contentItem: ColumnLayout {
+            id: loginCol
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: "账号登录"
+                    color: cText
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+                Text {
+                    text: "关闭"
+                    color: cSub
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: loginPopup.close()
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: BiliClient.loggedIn
+                text: "已登录：" + BiliClient.userName
+                color: cText
+                font.pixelSize: 13
+                wrapMode: Text.Wrap
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                radius: 10
+                visible: BiliClient.loggedIn
+                color: cInput
+                border.color: cBorder
+                Text {
+                    anchors.centerIn: parent
+                    text: "退出登录"
+                    color: "#ff7b8a"
+                    font.pixelSize: 12
+                }
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: BiliClient.logout()
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !BiliClient.loggedIn
+                spacing: 16
+
+                Rectangle {
+                    Layout.preferredWidth: 168
+                    Layout.preferredHeight: 168
+                    radius: 10
+                    color: "#ffffff"
+                    border.color: cBorder
+                    clip: true
+
+                    Image {
+                        anchors.fill: parent
+                        anchors.margins: 6
+                        source: BiliClient.qrImageUrl
+                        fillMode: Image.PreserveAspectFit
+                        asynchronous: true
+                        visible: BiliClient.qrImageUrl.length > 0
+                    }
+
+                    Text {
+                        anchors.centerIn: parent
+                        visible: BiliClient.qrImageUrl.length === 0
+                        text: BiliClient.qrWaiting ? "加载中…" : "点击下方按钮获取二维码"
+                        color: "#8a93a8"
+                        font.pixelSize: 11
+                        width: parent.width - 20
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: BiliClient.qrStatusText.length > 0 ? BiliClient.qrStatusText : "扫码登录后可下载更高画质"
+                        color: cSub
+                        font.pixelSize: 12
+                        wrapMode: Text.Wrap
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 38
+                        radius: 10
+                        color: qrHover.hovered ? cAccentDeep : cAccent
+                        Text {
+                            anchors.centerIn: parent
+                            text: BiliClient.qrWaiting ? "刷新二维码" : "二维码登录"
+                            color: "#ffffff"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        HoverHandler { id: qrHover }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: BiliClient.startQrLogin()
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: !BiliClient.loggedIn
+                text: "或粘贴浏览器 Cookie / SESSDATA"
+                color: cSub
+                font.pixelSize: 11
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                visible: !BiliClient.loggedIn
+                spacing: 10
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: cInput
+                    border.color: cBorder
+
+                    TextField {
+                        id: cookieField
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 12
+                        background: null
+                        color: cText
+                        font.pixelSize: 12
+                        placeholderText: "SESSDATA=...; bili_jct=..."
+                        placeholderTextColor: cSub
+                        selectByMouse: true
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 72
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: cInput
+                    border.color: cBorder
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "登录"
+                        color: cText
+                        font.pixelSize: 12
+                    }
+
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (!BiliClient.loginWithCookie(cookieField.text))
+                                root.toast("Cookie 无效，请检查 SESSDATA");
+                            else
+                                cookieField.text = "";
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= 设置 =================
+    Popup {
+        id: settingsPopup
+        width: Math.min(root.width - 40, 460)
+        height: settingsCol.implicitHeight + 40
+        anchors.centerIn: parent
+        modal: true
+        padding: 20
+        background: Rectangle {
+            color: cCard
+            radius: 14
+            border.color: cBorder
+        }
+
+        contentItem: ColumnLayout {
+            id: settingsCol
+            spacing: 14
+
+            RowLayout {
+                Layout.fillWidth: true
+                Text {
+                    Layout.fillWidth: true
+                    text: "设置"
+                    color: cText
+                    font.pixelSize: 16
+                    font.bold: true
+                }
+                Text {
+                    text: "关闭"
+                    color: cSub
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: settingsPopup.close()
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "保存目录"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                radius: 10
+                color: cInput
+                border.color: cBorder
+
+                TextField {
+                    id: dirField
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 12
+                    background: null
+                    color: cText
+                    font.pixelSize: 12
+                    text: AppSettings.displayOutputDir
+                    readOnly: AppSettings.displayOutputDir !== AppSettings.outputDir
+                    selectByMouse: true
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Rectangle {
+                    Layout.preferredWidth: 96
+                    Layout.preferredHeight: 36
+                    radius: 10
+                    color: cAccent
+                    Text {
+                        anchors.centerIn: parent
+                        text: "保存目录"
+                        color: "#ffffff"
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            if (AppSettings.displayOutputDir === AppSettings.outputDir) {
+                                AppSettings.outputDir = dirField.text.trim();
+                                root.toast("保存目录已更新");
+                            }
+                        }
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 96
+                    Layout.preferredHeight: 36
+                    radius: 10
+                    color: cInput
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
+                        text: "打开目录"
+                        color: cText
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: AppSettings.openOutputDir()
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "同时下载数"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: [1, 2, 3, 4]
+                    delegate: Rectangle {
+                        width: 52
+                        height: 32
+                        radius: 16
+                        color: AppSettings.maxParallel === modelData ? cAccent : cInput
+                        border.color: AppSettings.maxParallel === modelData ? cAccent : cBorder
+                        Text {
+                            anchors.centerIn: parent
+                            text: "" + modelData
+                            color: AppSettings.maxParallel === modelData ? "#ffffff" : cText
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.maxParallel = modelData
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "版本 2.0.0 · Qt 重构版"
+                color: cSub
+                font.pixelSize: 10
+            }
         }
     }
 }

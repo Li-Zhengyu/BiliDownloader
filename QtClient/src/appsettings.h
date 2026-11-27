@@ -8,6 +8,7 @@ class AppSettings : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(QString outputDir READ outputDir WRITE setOutputDir NOTIFY outputDirChanged)
+    Q_PROPERTY(QString displayOutputDir READ displayOutputDir NOTIFY outputDirChanged)
     Q_PROPERTY(int quality READ quality WRITE setQuality NOTIFY qualityChanged)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
     Q_PROPERTY(int maxParallel READ maxParallel WRITE setMaxParallel NOTIFY maxParallelChanged)
@@ -17,6 +18,8 @@ public:
 
     QString outputDir() const { return m_outputDir; }
     void setOutputDir(const QString &dir);
+
+    QString displayOutputDir() const;
 
     int quality() const { return m_quality; }
     void setQuality(int q);

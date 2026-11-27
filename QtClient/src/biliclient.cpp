@@ -1,5 +1,7 @@
 #include "biliclient.h"
 
+#include <QCryptographicHash>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -7,6 +9,8 @@
 #include <QNetworkRequest>
 #include <QRandomGenerator>
 #include <QRegularExpression>
+#include <QSettings>
+#include <QTimer>
 #include <QUrlQuery>
 
 #include <functional>
@@ -22,7 +26,8 @@ QNetworkRequest makeRequest(const QUrl &url, const QString &buvid)
     req.setRawHeader("User-Agent", BiliClient::userAgent().toUtf8());
     req.setRawHeader("Referer", kReferer);
     req.setRawHeader("Origin", "https://www.bilibili.com");
-    req.setRawHeader("Cookie", QStringLiteral("buvid3=%1").arg(buvid).toUtf8());
+    Q_UNUSED(buvid);
+    req.setRawHeader("Cookie", BiliClient::instance()->cookieHeader().toUtf8());
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
     return req;
 }
@@ -74,12 +79,41 @@ QString apiMessage(const QJsonObject &root)
     return root.value(QStringLiteral("message")).toString(QStringLiteral("未知错误"));
 }
 
+QVariantMap streamToMap(const QJsonObject &e)
+{
+    QVariantMap m;
+    m[QStringLiteral("id")] = e.value(QStringLiteral("id")).toInt();
+    m[QStringLiteral("url")] = e.value(QStringLiteral("baseUrl")).toString();
+    QStringList backups;
+    for (const QJsonValue &b : e.value(QStringLiteral("backupUrl")).toArray())
+        backups << b.toString();
+    m[QStringLiteral("backup")] = backups;
+    m[QStringLiteral("codecs")] = e.value(QStringLiteral("codecs")).toString();
+    m[QStringLiteral("width")] = e.value(QStringLiteral("width")).toInt();
+    m[QStringLiteral("height")] = e.value(QStringLiteral("height")).toInt();
+    m[QStringLiteral("size")] = e.value(QStringLiteral("size")).toVariant();
+    m[QStringLiteral("bandwidth")] = e.value(QStringLiteral("bandwidth")).toVariant();
+    return m;
+}
+
+QVariantList parseStreams(const QJsonArray &arr)
+{
+    QVariantList list;
+    for (const QJsonValue &v : arr)
+        list.append(streamToMap(v.toObject()));
+    return list;
+}
+
+const char *kLoginOrg = "BiliDownloader";
+const char *kLoginApp = "BiliDownloaderQt";
+
 } // namespace
 
 BiliClient::BiliClient(QObject *parent)
     : QObject(parent)
     , m_nam(new QNetworkAccessManager(this))
 {
+    loadLogin();
 }
 
 BiliClient *BiliClient::instance()
@@ -323,4 +357,443 @@ void BiliClient::fetchSeasonSeries(const QVariantMap &info, long long mid, long 
     };
 
     (*loadPage)(1);
+}
+
+// ============ 登录 ============
+
+void BiliClient::loadLogin()
+{
+    QSettings s(QString::fromLatin1(kLoginOrg), QString::fromLatin1(kLoginApp));
+    m_sessdata = s.value(QStringLiteral("login/sessdata")).toString();
+    m_biliJct = s.value(QStringLiteral("login/biliJct")).toString();
+    m_dedeUserId = s.value(QStringLiteral("login/dedeUserId")).toString();
+    m_userName = s.value(QStringLiteral("login/userName")).toString();
+}
+
+void BiliClient::saveLogin()
+{
+    QSettings s(QString::fromLatin1(kLoginOrg), QString::fromLatin1(kLoginApp));
+    s.setValue(QStringLiteral("login/sessdata"), m_sessdata);
+    s.setValue(QStringLiteral("login/biliJct"), m_biliJct);
+    s.setValue(QStringLiteral("login/dedeUserId"), m_dedeUserId);
+    s.setValue(QStringLiteral("login/userName"), m_userName);
+}
+
+QString BiliClient::cookieHeader() const
+{
+    QString cookie = QStringLiteral("buvid3=%1").arg(buvid3());
+    if (!m_sessdata.isEmpty()) {
+        cookie += QStringLiteral("; SESSDATA=%1").arg(m_sessdata);
+        if (!m_biliJct.isEmpty())
+            cookie += QStringLiteral("; bili_jct=%1").arg(m_biliJct);
+        if (!m_dedeUserId.isEmpty())
+            cookie += QStringLiteral("; DedeUserID=%1").arg(m_dedeUserId);
+    }
+    return cookie;
+}
+
+void BiliClient::startQrLogin()
+{
+    stopQrLogin();
+    m_qrStatus = QStringLiteral("正在获取二维码…");
+    emit qrStateChanged();
+
+    QNetworkReply *reply = m_nam->get(makeRequest(
+        QUrl(QStringLiteral("https://passport.bilibili.com/x/passport-login/web/qrcode/generate")), buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        m_qrKey = data.value(QStringLiteral("qrcode_key")).toString();
+        const QString url = data.value(QStringLiteral("url")).toString();
+        if (m_qrKey.isEmpty() || url.isEmpty()) {
+            m_qrStatus = QStringLiteral("获取二维码失败：%1").arg(apiMessage(root));
+            emit qrStateChanged();
+            emit loginMessage(m_qrStatus, true);
+            return;
+        }
+        m_qrImage = QStringLiteral("https://api.qrserver.com/v1/create-qr-code/?size=320x320&data=")
+                    + QString::fromLatin1(QUrl::toPercentEncoding(url));
+        m_qrStatus = QStringLiteral("请使用 B站 App 扫码登录");
+        m_qrTimer = new QTimer(this);
+        m_qrTimer->setSingleShot(true);
+        connect(m_qrTimer, &QTimer::timeout, this, &BiliClient::pollQr);
+        m_qrTimer->start(1200);
+        emit qrStateChanged();
+    });
+}
+
+void BiliClient::stopQrLogin()
+{
+    if (m_qrTimer) {
+        m_qrTimer->stop();
+        m_qrTimer->deleteLater();
+        m_qrTimer = nullptr;
+        emit qrStateChanged();
+    }
+}
+
+void BiliClient::pollQr()
+{
+    if (m_qrKey.isEmpty())
+        return;
+
+    QUrl url(QStringLiteral("https://passport.bilibili.com/x/passport-login/web/qrcode/poll"));
+    QUrlQuery q;
+    q.addQueryItem(QStringLiteral("qrcode_key"), m_qrKey);
+    url.setQuery(q);
+
+    QNetworkReply *reply = m_nam->get(makeRequest(url, buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const int code = data.value(QStringLiteral("code")).toInt(-1);
+        const QString redirect = data.value(QStringLiteral("url")).toString();
+
+        if (code == 0) {
+            const QUrlQuery rq{QUrl(redirect)};
+            m_sessdata = rq.queryItemValue(QStringLiteral("SESSDATA"), QUrl::FullyDecoded);
+            m_biliJct = rq.queryItemValue(QStringLiteral("bili_jct"), QUrl::FullyDecoded);
+            m_dedeUserId = rq.queryItemValue(QStringLiteral("DedeUserID"), QUrl::FullyDecoded);
+            if (m_sessdata.isEmpty()) {
+                m_qrStatus = QStringLiteral("登录失败：未获取到凭据");
+                stopQrLogin();
+                emit loginMessage(m_qrStatus, true);
+                return;
+            }
+            saveLogin();
+            m_qrStatus = QStringLiteral("登录成功");
+            m_mixinKey.clear();
+            m_wbiExpire = 0;
+            stopQrLogin();
+            emit loginChanged();
+            emit loginMessage(QStringLiteral("登录成功"), false);
+            refreshLogin();
+            return;
+        }
+
+        if (code == 86090)
+            m_qrStatus = QStringLiteral("已扫码，请在手机上确认");
+        else if (code == 86038) {
+            m_qrStatus = QStringLiteral("二维码已过期，请重新获取");
+            stopQrLogin();
+            emit loginMessage(m_qrStatus, true);
+            return;
+        } else
+            m_qrStatus = QStringLiteral("请使用 B站 App 扫码登录");
+        emit qrStateChanged();
+
+        if (m_qrTimer)
+            m_qrTimer->start(1500);
+    });
+}
+
+bool BiliClient::loginWithCookie(const QString &raw)
+{
+    const QString text = raw.trimmed();
+    if (text.isEmpty())
+        return false;
+
+    auto extract = [](const QStringList &parts, const QString &key) {
+        for (const QString &p : parts) {
+            const int eq = p.indexOf(QLatin1Char('='));
+            if (eq <= 0)
+                continue;
+            if (p.left(eq).trimmed().compare(key, Qt::CaseInsensitive) == 0)
+                return p.mid(eq + 1).trimmed();
+        }
+        return QString();
+    };
+
+    if (!text.contains(QLatin1Char('=')) && text.size() >= 16) {
+        m_sessdata = text;
+        m_biliJct.clear();
+        m_dedeUserId.clear();
+    } else {
+        const QStringList parts = text.split(QLatin1Char(';'));
+        const QString sess = extract(parts, QStringLiteral("SESSDATA"));
+        if (sess.isEmpty())
+            return false;
+        m_sessdata = sess;
+        m_biliJct = extract(parts, QStringLiteral("bili_jct"));
+        m_dedeUserId = extract(parts, QStringLiteral("DedeUserID"));
+    }
+
+    saveLogin();
+    m_mixinKey.clear();
+    m_wbiExpire = 0;
+    emit loginChanged();
+    emit loginMessage(QStringLiteral("Cookie 登录成功"), false);
+    refreshLogin();
+    return true;
+}
+
+void BiliClient::logout()
+{
+    m_sessdata.clear();
+    m_biliJct.clear();
+    m_dedeUserId.clear();
+    m_userName.clear();
+    saveLogin();
+    m_mixinKey.clear();
+    m_wbiExpire = 0;
+    emit loginChanged();
+    emit loginMessage(QStringLiteral("已退出登录"), false);
+}
+
+void BiliClient::refreshLogin()
+{
+    QNetworkReply *reply = m_nam->get(
+        makeRequest(QUrl(QStringLiteral("https://api.bilibili.com/x/web-interface/nav")), buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+
+        const QJsonObject wbi = data.value(QStringLiteral("wbi_img")).toObject();
+        const QString img = wbi.value(QStringLiteral("img_url")).toString();
+        const QString sub = wbi.value(QStringLiteral("sub_url")).toString();
+        if (!img.isEmpty() && !sub.isEmpty()) {
+            auto nameOf = [](const QString &u) {
+                QString base = u.section(QLatin1Char('/'), -1);
+                return base.section(QLatin1Char('.'), 0, 0);
+            };
+            const QString lookup = nameOf(img) + nameOf(sub);
+            static const int tab[32] = {46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+                                        27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13};
+            if (lookup.size() >= 64) {
+                QString key;
+                for (int i = 0; i < 32; ++i)
+                    key += lookup.at(tab[i]);
+                m_mixinKey = key;
+                m_wbiExpire = QDateTime::currentSecsSinceEpoch() + 1800;
+            }
+        }
+
+        if (data.value(QStringLiteral("isLogin")).toBool()) {
+            const QString name = data.value(QStringLiteral("uname")).toString();
+            if (!name.isEmpty() && name != m_userName) {
+                m_userName = name;
+                saveLogin();
+                emit loginChanged();
+            }
+        } else if (!m_sessdata.isEmpty()) {
+            m_userName.clear();
+            emit loginChanged();
+        }
+    });
+}
+
+// ============ 播放地址 ============
+
+void BiliClient::ensureWbi(std::function<void()> cb)
+{
+    if (!m_mixinKey.isEmpty() && QDateTime::currentSecsSinceEpoch() < m_wbiExpire) {
+        cb();
+        return;
+    }
+    QNetworkReply *reply = m_nam->get(
+        makeRequest(QUrl(QStringLiteral("https://api.bilibili.com/x/web-interface/nav")), buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [this, reply, cb] {
+        reply->deleteLater();
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const QJsonObject wbi = data.value(QStringLiteral("wbi_img")).toObject();
+        const QString img = wbi.value(QStringLiteral("img_url")).toString();
+        const QString sub = wbi.value(QStringLiteral("sub_url")).toString();
+        if (!img.isEmpty() && !sub.isEmpty()) {
+            auto nameOf = [](const QString &u) {
+                QString base = u.section(QLatin1Char('/'), -1);
+                return base.section(QLatin1Char('.'), 0, 0);
+            };
+            const QString lookup = nameOf(img) + nameOf(sub);
+            static const int tab[32] = {46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35,
+                                        27, 43, 5, 49, 33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13};
+            if (lookup.size() >= 64) {
+                QString key;
+                for (int i = 0; i < 32; ++i)
+                    key += lookup.at(tab[i]);
+                m_mixinKey = key;
+                m_wbiExpire = QDateTime::currentSecsSinceEpoch() + 1800;
+            }
+        }
+        cb();
+    });
+}
+
+QString BiliClient::signUrl(const QString &url) const
+{
+    if (m_mixinKey.isEmpty())
+        return url;
+
+    const QUrl u(url);
+    QUrlQuery query(u);
+    QMap<QString, QString> params;
+    for (const auto &item : query.queryItems(QUrl::FullyDecoded))
+        params.insert(item.first, item.second);
+    params.remove(QStringLiteral("w_rid"));
+    params.insert(QStringLiteral("wts"), QString::number(QDateTime::currentSecsSinceEpoch()));
+
+    QStringList pairs;
+    for (auto it = params.constBegin(); it != params.constEnd(); ++it)
+        pairs << QString::fromLatin1(QUrl::toPercentEncoding(it.key()))
+                     + QStringLiteral("=")
+                     + QString::fromLatin1(QUrl::toPercentEncoding(it.value()));
+    const QString raw = pairs.join(QLatin1Char('&'));
+    const QString wrid = QString::fromLatin1(
+        QCryptographicHash::hash((raw + m_mixinKey).toUtf8(), QCryptographicHash::Md5).toHex());
+    return u.scheme() + QStringLiteral("://") + u.host() + u.path() + QLatin1Char('?') + raw
+           + QStringLiteral("&w_rid=") + wrid;
+}
+
+void BiliClient::fetchPlayUrl(const QString &bvid, qint64 cid, int qn, bool audioOnly,
+                              bool preferSingleFile, PlayUrlCallback cb)
+{
+    ensureWbi([this, bvid, cid, qn, audioOnly, preferSingleFile, cb] {
+        if (preferSingleFile && !audioOnly) {
+            requestDurl(bvid, cid, qMin(qn, 80), [this, bvid, cid, qn, audioOnly, cb](bool ok, const QVariantMap &data, const QString &err) {
+                if (ok && !data.value(QStringLiteral("durl")).toString().isEmpty()) {
+                    cb(true, data, QString());
+                    return;
+                }
+                requestDash(bvid, cid, qn, audioOnly, [cb, err](bool ok2, const QVariantMap &d2, const QString &e2) {
+                    if (ok2)
+                        cb(true, d2, QString());
+                    else
+                        cb(false, QVariantMap(), e2.isEmpty() ? err : e2);
+                });
+            });
+            return;
+        }
+
+        requestDash(bvid, cid, qn, audioOnly, [this, bvid, cid, qn, cb](bool ok, const QVariantMap &data, const QString &err) {
+            if (ok) {
+                cb(true, data, QString());
+                return;
+            }
+            requestDurl(bvid, cid, qn, [cb, err](bool ok2, const QVariantMap &d2, const QString &e2) {
+                if (ok2 && !d2.value(QStringLiteral("durl")).toString().isEmpty())
+                    cb(true, d2, QString());
+                else
+                    cb(false, QVariantMap(), e2.isEmpty() ? err : e2);
+            });
+        });
+    });
+}
+
+void BiliClient::requestDash(const QString &bvid, qint64 cid, int qn, bool audioOnly, PlayUrlCallback cb)
+{
+    QString url = QStringLiteral("https://api.bilibili.com/x/player/wbi/playurl?bvid=%1&cid=%2&qn=%3&fnval=4048&fourk=1")
+                      .arg(bvid).arg(cid).arg(qn);
+    if (!loggedIn())
+        url += QStringLiteral("&try_look=1");
+    url = signUrl(url);
+
+    QNetworkReply *reply = m_nam->get(makeRequest(QUrl(url), buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [reply, audioOnly, cb] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            cb(false, QVariantMap(), QStringLiteral("获取播放地址失败：%1").arg(reply->errorString()));
+            return;
+        }
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        if (root.value(QStringLiteral("code")).toInt(-1) != 0) {
+            cb(false, QVariantMap(), QStringLiteral("接口错误：%1").arg(apiMessage(root)));
+            return;
+        }
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const QJsonObject dash = data.value(QStringLiteral("dash")).toObject();
+        const QVariantList videos = parseStreams(dash.value(QStringLiteral("video")).toArray());
+        const QVariantList audios = parseStreams(dash.value(QStringLiteral("audio")).toArray());
+
+        QVariantMap result;
+        result[QStringLiteral("quality")] = data.value(QStringLiteral("quality")).toInt();
+        result[QStringLiteral("video")] = videos;
+        result[QStringLiteral("audio")] = audios;
+
+        if (audioOnly && audios.isEmpty()) {
+            cb(false, QVariantMap(), QStringLiteral("未获取到音频流"));
+            return;
+        }
+        if (!audioOnly && (videos.isEmpty() || audios.isEmpty())) {
+            cb(false, QVariantMap(), QStringLiteral("未获取到可用视频流"));
+            return;
+        }
+        cb(true, result, QString());
+    });
+}
+
+void BiliClient::requestDurl(const QString &bvid, qint64 cid, int qn, PlayUrlCallback cb)
+{
+    QString url = QStringLiteral("https://api.bilibili.com/x/player/playurl?bvid=%1&cid=%2&qn=%3&fnval=0&fourk=1")
+                      .arg(bvid).arg(cid).arg(qn);
+    QNetworkReply *reply = m_nam->get(makeRequest(QUrl(url), buvid3()));
+    connect(reply, &QNetworkReply::finished, this, [reply, cb] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            cb(false, QVariantMap(), QStringLiteral("获取单文件地址失败：%1").arg(reply->errorString()));
+            return;
+        }
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        if (root.value(QStringLiteral("code")).toInt(-1) != 0) {
+            cb(false, QVariantMap(), QStringLiteral("接口错误：%1").arg(apiMessage(root)));
+            return;
+        }
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const QJsonArray durl = data.value(QStringLiteral("durl")).toArray();
+        QVariantMap result;
+        result[QStringLiteral("quality")] = data.value(QStringLiteral("quality")).toInt();
+        if (!durl.isEmpty()) {
+            const QJsonObject d = durl.first().toObject();
+            const QStringList urls = d.value(QStringLiteral("url")).toString()
+                                         .split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+            result[QStringLiteral("durl")] = urls.isEmpty() ? QString() : urls.first().trimmed();
+            result[QStringLiteral("durlSize")] = d.value(QStringLiteral("size")).toVariant();
+        }
+        cb(!result.value(QStringLiteral("durl")).toString().isEmpty(), result,
+           QStringLiteral("未获取到单文件地址"));
+    });
+}
+
+void BiliClient::fetchSubtitles(const QString &bvid, qint64 cid, SubtitleCallback cb)
+{
+    ensureWbi([this, bvid, cid, cb] {
+        const QString url = signUrl(QStringLiteral("https://api.bilibili.com/x/player/wbi/v2?bvid=%1&cid=%2")
+                                        .arg(bvid).arg(cid));
+        QNetworkReply *reply = m_nam->get(makeRequest(QUrl(url), buvid3()));
+        connect(reply, &QNetworkReply::finished, this, [reply, cb] {
+            reply->deleteLater();
+            if (reply->error() != QNetworkReply::NoError) {
+                cb(false, QVariantList(), QStringLiteral("获取字幕失败：%1").arg(reply->errorString()));
+                return;
+            }
+            const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+            if (root.value(QStringLiteral("code")).toInt(-1) != 0) {
+                cb(false, QVariantList(), QStringLiteral("接口错误：%1").arg(apiMessage(root)));
+                return;
+            }
+            const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+            const QJsonArray subs = data.value(QStringLiteral("subtitle")).toObject()
+                                        .value(QStringLiteral("subtitles")).toArray();
+            QVariantList list;
+            for (const QJsonValue &v : subs) {
+                const QJsonObject s = v.toObject();
+                QString u = s.value(QStringLiteral("subtitle_url")).toString();
+                if (u.startsWith(QStringLiteral("//")))
+                    u.prepend(QStringLiteral("https:"));
+                if (u.isEmpty())
+                    continue;
+                QVariantMap m;
+                m[QStringLiteral("lan")] = s.value(QStringLiteral("lan")).toString();
+                m[QStringLiteral("lanDoc")] = s.value(QStringLiteral("lan_doc")).toString();
+                m[QStringLiteral("url")] = u;
+                list.append(m);
+            }
+            if (list.isEmpty())
+                cb(false, QVariantList(), QStringLiteral("该视频没有可用字幕"));
+            else
+                cb(true, list, QString());
+        });
+    });
 }

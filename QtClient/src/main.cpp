@@ -7,10 +7,12 @@
 #include <QQmlApplicationEngine>
 #include <QQmlNetworkAccessManagerFactory>
 #include <QQuickStyle>
+#include <QTimer>
 #include <qqml.h>
 
 #include "appsettings.h"
 #include "biliclient.h"
+#include "downloadmanager.h"
 
 /// 给 B站图片 CDN 补上 Referer，避免 QML Image 被防盗链拦截
 class BiliNetworkAccessManager : public QNetworkAccessManager
@@ -57,6 +59,9 @@ int main(int argc, char *argv[])
 
     qmlRegisterSingletonInstance("BiliDownloader", 1, 0, "BiliClient", BiliClient::instance());
     qmlRegisterSingletonInstance("BiliDownloader", 1, 0, "AppSettings", AppSettings::instance());
+    qmlRegisterSingletonInstance("BiliDownloader", 1, 0, "DownloadManager", DownloadManager::instance());
+
+    QTimer::singleShot(0, [] { BiliClient::instance()->refreshLogin(); });
 
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(new BiliNetworkAccessManagerFactory);
