@@ -14,6 +14,7 @@ class AppSettings : public QObject
     Q_PROPERTY(int maxParallel READ maxParallel WRITE setMaxParallel NOTIFY maxParallelChanged)
     Q_PROPERTY(int retryCount READ retryCount WRITE setRetryCount NOTIFY retryCountChanged)
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
+    Q_PROPERTY(bool guideDone READ guideDone WRITE setGuideDone NOTIFY guideDoneChanged)
 
 public:
     static AppSettings *instance();
@@ -40,6 +41,12 @@ public:
     int themeMode() const { return m_themeMode; }
     void setThemeMode(int m);
 
+    /// 是否已完成首启引导
+    bool guideDone() const { return m_guideDone; }
+    void setGuideDone(bool done);
+
+    Q_INVOKABLE void openUrl(const QString &url) const;
+
     /// 默认保存目录（各平台不同）
     static QString defaultOutputDir();
 
@@ -52,6 +59,7 @@ signals:
     void maxParallelChanged();
     void retryCountChanged();
     void themeModeChanged();
+    void guideDoneChanged();
 
 private:
     explicit AppSettings(QObject *parent = nullptr);
@@ -62,4 +70,5 @@ private:
     int m_maxParallel = 3;
     int m_retryCount = 2;
     int m_themeMode = 1;
+    bool m_guideDone = false;
 };

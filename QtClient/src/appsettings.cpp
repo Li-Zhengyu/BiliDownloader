@@ -27,6 +27,7 @@ AppSettings::AppSettings(QObject *parent)
     m_maxParallel = qBound(1, s.value(QStringLiteral("maxParallel"), 3).toInt(), 4);
     m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
+    m_guideDone = s.value(QStringLiteral("guideDone"), false).toBool();
 }
 
 AppSettings *AppSettings::instance()
@@ -91,6 +92,24 @@ void AppSettings::setThemeMode(int m)
     m_themeMode = m;
     settings().setValue(QStringLiteral("themeMode"), m);
     emit themeModeChanged();
+}
+
+void AppSettings::setGuideDone(bool done)
+{
+    if (done == m_guideDone)
+        return;
+    m_guideDone = done;
+    settings().setValue(QStringLiteral("guideDone"), done);
+    emit guideDoneChanged();
+}
+
+void AppSettings::openUrl(const QString &url) const
+{
+#if defined(Q_OS_ANDROID)
+    AndroidUtils::openUrl(url);
+#else
+    QDesktopServices::openUrl(QUrl(url));
+#endif
 }
 
 QString AppSettings::defaultOutputDir()

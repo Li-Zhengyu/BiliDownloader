@@ -318,6 +318,134 @@ void AndroidUtils::openDownloadsDir(const QString &relativePath)
         env->ExceptionClear();
 }
 
+void AndroidUtils::scanMedia(const QString &filePath)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniEnvironment env;
+    jclass stringClass = env->FindClass("java/lang/String");
+    if (!stringClass)
+        return;
+    jobjectArray paths = env->NewObjectArray(1, stringClass, nullptr);
+    jobjectArray mimes = env->NewObjectArray(1, stringClass, nullptr);
+    QJniObject jpath = QJniObject::fromString(filePath);
+    QJniObject jmime = QJniObject::fromString(mimeFor(filePath));
+    env->SetObjectArrayElement(paths, 0, jpath.object<jstring>());
+    env->SetObjectArrayElement(mimes, 0, jmime.object<jstring>());
+    QJniObject::callStaticMethod<void>(
+        "android/media/MediaScannerConnection", "scanFile",
+        "(Landroid/content/Context;[Ljava/lang/String;[Ljava/lang/String;"
+        "Landroid/media/MediaScannerConnection$OnScanCompletedListener;)V",
+        context.object(), paths, mimes, static_cast<jobject>(nullptr));
+    env->DeleteLocalRef(paths);
+    env->DeleteLocalRef(mimes);
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+bool AndroidUtils::playVideo(const QString &filePath)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return false;
+    QJniObject resolver = context.callObjectMethod(
+        "getContentResolver", "()Landroid/content/ContentResolver;");
+    if (!resolver.isValid())
+        return false;
+    QJniEnvironment env;
+
+    QJniObject collection = QJniObject::getStaticObjectField(
+        "android/provider/MediaStore$Video$Media", "EXTERNAL_CONTENT_URI", "Landroid/net/Uri;");
+    QJniObject uri;
+    if (collection.isValid()) {
+        QJniObject where = QJniObject::fromString(QStringLiteral("_data=?"));
+        jclass stringClass = env->FindClass("java/lang/String");
+        jobjectArray args = env->NewObjectArray(1, stringClass, nullptr);
+        QJniObject jpath = QJniObject::fromString(filePath);
+        env->SetObjectArrayElement(args, 0, jpath.object<jstring>());
+        QJniObject cursor = resolver.callObjectMethod(
+            "query",
+            "(Landroid/net/Uri;[Ljava/lang/String;Ljava/lang/String;[Ljava/lang/String;"
+            "Ljava/lang/String;)Landroid/database/Cursor;",
+            collection.object(), static_cast<jobject>(nullptr), where.object(), args,
+            static_cast<jobject>(nullptr));
+        env->DeleteLocalRef(args);
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+        } else if (cursor.isValid()) {
+            const jboolean hasRow = cursor.callMethod<jboolean>("moveToFirst", "()Z");
+            if (hasRow) {
+                jint idx = cursor.callMethod<jint>("getColumnIndex", "(Ljava/lang/String;)I",
+                                                   QJniObject::fromString(QStringLiteral("_id")).object<jstring>());
+                if (idx < 0)
+                    idx = 0;
+                const jlong id = cursor.callMethod<jlong>("getLong", "(I)J", idx);
+                cursor.callMethod<void>("close", "()V");
+                QJniObject base = QJniObject::fromString(
+                    QStringLiteral("content://media/external/video/media/") + QString::number(id));
+                uri = QJniObject::callStaticObjectMethod(
+                    "android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;",
+                    base.object());
+            } else {
+                cursor.callMethod<void>("close", "()V");
+            }
+        }
+    }
+
+    if (!uri.isValid()) {
+        QString rel = filePath;
+        const QString prefix = QStringLiteral("/storage/emulated/0/");
+        if (rel.startsWith(prefix))
+            rel = rel.mid(prefix.size());
+        QJniObject relText = QJniObject::fromString(rel);
+        QJniObject encoded = QJniObject::callStaticObjectMethod(
+            "android/net/Uri", "encode", "(Ljava/lang/String;)Ljava/lang/String;", relText.object());
+        if (!encoded.isValid())
+            return false;
+        QJniObject url = QJniObject::fromString(
+            QStringLiteral("content://com.android.externalstorage.documents/document/primary%3A")
+            + encoded.toString());
+        uri = QJniObject::callStaticObjectMethod(
+            "android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", url.object());
+    }
+    if (!uri.isValid())
+        return false;
+
+    QJniObject action = QJniObject::fromString(QStringLiteral("android.intent.action.VIEW"));
+    QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V", action.object());
+    QJniObject type = QJniObject::fromString(mimeFor(filePath));
+    intent.callObjectMethod("setDataAndType",
+                            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+                            uri.object(), type.object());
+    intent.callObjectMethod("addFlags", "(I)Landroid/content/Intent;", jint(0x10000000 | 0x1));
+    context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object());
+    const bool ok = !env->ExceptionCheck();
+    if (!ok)
+        env->ExceptionClear();
+    return ok;
+}
+
+void AndroidUtils::openUrl(const QString &urlText)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniObject input = QJniObject::fromString(urlText);
+    QJniObject uri = QJniObject::callStaticObjectMethod(
+        "android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", input.object());
+    if (!uri.isValid())
+        return;
+    QJniObject action = QJniObject::fromString(QStringLiteral("android.intent.action.VIEW"));
+    QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V", action.object());
+    intent.callObjectMethod("setData", "(Landroid/net/Uri;)Landroid/content/Intent;", uri.object());
+    intent.callObjectMethod("addFlags", "(I)Landroid/content/Intent;", jint(0x10000000));
+    QJniEnvironment env;
+    context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object());
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 QString AndroidUtils::publishToDownloads(const QString &localFile, const QString &displayName,
                                          const QString &subDir)
 {

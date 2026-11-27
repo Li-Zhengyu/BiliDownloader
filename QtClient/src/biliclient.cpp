@@ -62,6 +62,24 @@ bool isShortLink(const QString &text)
     return text.contains(QStringLiteral("b23.tv")) || text.contains(QStringLiteral("bili2233.cn"));
 }
 
+/// 从分享文本中截取第一个链接（去掉中文标题、空格、标点等前后缀）
+QString extractUrl(const QString &text)
+{
+    static const QRegularExpression httpRe(
+        QStringLiteral("https?://[^\\s\"'<>，。！？、；：（）【】《》]+"),
+        QRegularExpression::CaseInsensitiveOption);
+    auto m = httpRe.match(text);
+    if (m.hasMatch())
+        return m.captured(0);
+    static const QRegularExpression bareRe(
+        QStringLiteral("(?:b23\\.tv|bili2233\\.cn)/[^\\s\"'<>，。！？、；：（）【】《》]+"),
+        QRegularExpression::CaseInsensitiveOption);
+    m = bareRe.match(text);
+    if (m.hasMatch())
+        return QStringLiteral("https://") + m.captured(0);
+    return {};
+}
+
 QVariantMap pageToMap(const QString &bvid, const QJsonObject &p)
 {
     QVariantMap m;
@@ -154,15 +172,60 @@ void BiliClient::parse(const QString &input)
     parseNow(text);
 }
 
+void BiliClient::checkUpdate()
+{
+    QNetworkRequest req(QUrl(QStringLiteral("https://api.github.com/repos/Li-Zhengyu/BiliDownloader/releases/latest")));
+    req.setRawHeader("User-Agent", userAgent().toUtf8());
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    QNetworkReply *reply = m_nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        if (reply->error() != QNetworkReply::NoError) {
+            emit updateFailed(QStringLiteral("检查更新失败：%1").arg(reply->errorString()));
+            return;
+        }
+        const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
+        const QString tag = root.value(QStringLiteral("tag_name")).toString();
+        const QString url = root.value(QStringLiteral("html_url")).toString();
+        const QString body = root.value(QStringLiteral("body")).toString();
+        if (tag.isEmpty()) {
+            emit updateFailed(QStringLiteral("检查更新失败：返回数据异常"));
+            return;
+        }
+        const bool forced = body.contains(QStringLiteral("[force]"))
+                            || body.contains(QStringLiteral("[强制]"));
+        // 仅当远端版本高于当前 2.0.0 时提示
+        auto parts = [](QString v) {
+            v.remove(QLatin1Char('v'), Qt::CaseInsensitive).remove(QLatin1Char('V'));
+            QList<int> out;
+            for (const QString &s : v.split(QLatin1Char('.')))
+                out << s.toInt();
+            while (out.size() < 3)
+                out << 0;
+            return out;
+        };
+        const QList<int> remote = parts(tag);
+        const QList<int> current = parts(QStringLiteral("2.0.0"));
+        if (remote <= current) {
+            emit updateNone();
+            return;
+        }
+        emit updateFound(tag, url, body.left(600), forced);
+    });
+}
+
 void BiliClient::parseNow(const QString &text)
 {
-    const QString id = extractVideoId(text);
+    // 分享文本可能带中文标题/空格，先截出链接再解析
+    const QString url = extractUrl(text);
+
+    QString id = extractVideoId(text);
     if (!id.isEmpty()) {
         fetchView(id);
         return;
     }
-    if (isShortLink(text)) {
-        resolveShortLink(text, 0);
+    if (!url.isEmpty() && isShortLink(url)) {
+        resolveShortLink(url, 0);
         return;
     }
     setBusy(false);

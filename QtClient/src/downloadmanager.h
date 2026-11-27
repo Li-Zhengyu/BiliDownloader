@@ -57,6 +57,7 @@ public:
     Q_INVOKABLE void pauseAll();
     Q_INVOKABLE void resumeAll();
     Q_INVOKABLE void removeTask(int row);
+    Q_INVOKABLE void playTask(int row);
     Q_INVOKABLE void clearFinished();
     Q_INVOKABLE QString localOutputDir() const;
 
