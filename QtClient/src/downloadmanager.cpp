@@ -5,6 +5,7 @@
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -651,6 +652,19 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
                 done(false, QStringLiteral("下载内容为空"));
                 return;
             }
+            // 校验完整性：网络中途断开时服务器也可能返回成功，需按期望大小校验
+            const qint64 expected = m_tasks.at(rowNow).totalBytes;
+            if (expected > 0 && written < expected) {
+                if (attempt < maxAttempts) {
+                    QTimer::singleShot(300, this, [this, id, url, dest, lo, hi, attempt, done] {
+                        downloadFile(id, url, dest, lo, hi, attempt + 1, done);
+                    });
+                } else {
+                    done(false, QStringLiteral("下载不完整（已下载 %1 / %2 字节）")
+                                   .arg(written).arg(expected));
+                }
+                return;
+            }
             done(true, QString());
             return;
         }
@@ -752,6 +766,7 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
         QFile::remove(path);
         if (!tmpDir.isEmpty())
             QDir(tmpDir).removeRecursively();
+        AndroidUtils::scanMedia(published);
         finishTask(id, published);
         return;
     }
@@ -930,6 +945,23 @@ void DownloadManager::retry(int row)
     emit dataChanged(index(row), index(row));
     emit countsChanged();
     pump();
+}
+
+void DownloadManager::playTask(int row)
+{
+    if (row < 0 || row >= m_tasks.size())
+        return;
+    const Task &t = m_tasks.at(row);
+    if (t.output.isEmpty() || !QFileInfo::exists(t.output)) {
+        emit message(QStringLiteral("文件不存在：%1").arg(t.output), true);
+        return;
+    }
+#ifdef Q_OS_ANDROID
+    if (!AndroidUtils::playVideo(t.output))
+        emit message(QStringLiteral("没有找到可用的视频播放器"), true);
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(t.output));
+#endif
 }
 
 void DownloadManager::clearFinished()

@@ -44,6 +44,7 @@ public:
     Q_INVOKABLE bool loginWithCookie(const QString &raw);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refreshLogin();
+    Q_INVOKABLE void checkUpdate();
 
     using PlayUrlCallback = std::function<void(bool ok, const QVariantMap &data, const QString &error)>;
     using SubtitleCallback = std::function<void(bool ok, const QVariantList &list, const QString &error)>;
@@ -60,6 +61,9 @@ signals:
     void loginChanged();
     void qrStateChanged();
     void loginMessage(const QString &message, bool error);
+    void updateFound(const QString &version, const QString &url, const QString &notes, bool forced);
+    void updateNone();
+    void updateFailed(const QString &message);
 
 private:
     void setBusy(bool busy);

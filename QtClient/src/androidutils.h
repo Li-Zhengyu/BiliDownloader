@@ -16,4 +16,13 @@ void setKeepAwake(bool keep);
 /// 用系统文件管理器打开公共下载目录（如 "Download/B站视频"）
 void openDownloadsDir(const QString &relativePath);
 
+/// 通知媒体库扫描文件，使相册/播放器可见
+void scanMedia(const QString &filePath);
+
+/// 调用系统播放器播放本地视频
+bool playVideo(const QString &filePath);
+
+/// 用系统浏览器打开链接
+void openUrl(const QString &url);
+
 } // namespace AndroidUtils
