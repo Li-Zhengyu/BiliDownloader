@@ -74,6 +74,8 @@ signals:
     void message(const QString &text, bool error);
 
 private:
+    void restoreHistory();
+    void persistHistory();
     struct Task {
         QString id;
         QString bvid;
