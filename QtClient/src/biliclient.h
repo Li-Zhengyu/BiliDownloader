@@ -45,6 +45,8 @@ public:
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refreshLogin();
     Q_INVOKABLE void checkUpdate();
+    /// 立即检查系统分享内容（Android），也会由定时器周期调用
+    Q_INVOKABLE void checkShareText();
 
     using PlayUrlCallback = std::function<void(bool ok, const QVariantMap &data, const QString &error)>;
     using SubtitleCallback = std::function<void(bool ok, const QVariantList &list, const QString &error)>;

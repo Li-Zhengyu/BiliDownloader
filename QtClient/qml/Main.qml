@@ -28,11 +28,11 @@ Window {
                                  || (AppSettings.themeMode === 0
                                      && Application.styleHints.colorScheme === Qt.Dark)
 
-    readonly property color cBg: dark ? "#0e1015" : "#eef1f7"
-    readonly property color cCard: dark ? "#161a22" : "#ffffff"
-    readonly property color cCardSoft: dark ? "#12151c" : "#f5f7fb"
-    readonly property color cInput: dark ? "#1d2230" : "#e9edf5"
-    readonly property color cBorder: dark ? "#252b38" : "#dbe1ec"
+    readonly property color cBg: dark ? "#0b0e14" : "#eef2f9"
+    readonly property color cCard: dark ? "#d61a1f2b" : "#e8ffffff"
+    readonly property color cCardSoft: dark ? "#b3121520" : "#bdf5f7fb"
+    readonly property color cInput: dark ? "#a61d2230" : "#b8e9edf5"
+    readonly property color cBorder: dark ? "#2c3446" : "#d6deec"
     readonly property color cText: dark ? "#e9ecf4" : "#1b1f27"
     readonly property color cSub: dark ? "#8a93a8" : "#68718a"
     readonly property color cAccent: "#fb7299"
@@ -127,23 +127,33 @@ Window {
         var isSeries = data.series && data.series.length > 0;
         var list = isSeries ? data.series : (data.pages || []);
         var focusIndex = 0;
+        var found = false;
         for (var i = 0; i < list.length; i++) {
             var p = list[i];
-            var checked = isSeries ? ((p.cid || 0) === (data.currentCid || 0))
-                                   : (i === ((data.currentPage || 1) - 1));
-            if (checked)
+            var isCurrent = isSeries
+                ? ((p.bvid && data.bvid && p.bvid === data.bvid)
+                   || ((p.cid || 0) === (data.currentCid || 0)))
+                : (i === ((data.currentPage || 1) - 1));
+            if (isCurrent && !found) {
                 focusIndex = i;
+                found = true;
+            }
             pageModel.append({
                 bvid: p.bvid || "",
                 cid: p.cid || 0,
                 part: p.part || ("P" + (i + 1)),
                 duration: p.duration || 0,
                 cover: root.coverUrl(p.cover || data.pic || ""),
-                checked: checked
+                checked: isCurrent
             });
         }
-        if (pageModel.count > 0)
-            pageList.positionViewAtIndex(focusIndex, ListView.Center);
+        var idx = focusIndex;
+        Qt.callLater(function () {
+            if (pageList.count > idx)
+                pageList.positionViewAtIndex(idx, ListView.Center);
+            if (pageGrid.count > idx)
+                pageGrid.positionViewAtIndex(idx, GridView.Center);
+        });
         var count = list.length;
         var kind = isSeries ? "合集" : "分P";
         setStatus("解析成功，共 " + count + " 个" + kind + "，选择后即可开始下载", false);
@@ -199,6 +209,48 @@ Window {
             var path = decodeURIComponent(selectedFolder.toString().replace("file:///", ""));
             AppSettings.outputDir = path;
             root.toast("保存目录已更新");
+        }
+    }
+
+    // ===== 亚克力风格背景 =====
+    Item {
+        anchors.fill: parent
+        clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            gradient: Gradient {
+                GradientStop { position: 0.0; color: root.dark ? "#0d1119" : "#f2f5fb" }
+                GradientStop { position: 0.55; color: root.dark ? "#0b0e14" : "#ecf1fa" }
+                GradientStop { position: 1.0; color: root.dark ? "#12131c" : "#e8edf8" }
+            }
+        }
+
+        Image {
+            width: 640
+            height: 640
+            x: -200
+            y: -260
+            source: "qrc:/resources/glow_pink.png"
+            opacity: root.dark ? 0.55 : 0.38
+        }
+
+        Image {
+            width: 720
+            height: 720
+            x: root.width - 470
+            y: root.height * 0.30
+            source: "qrc:/resources/glow_purple.png"
+            opacity: root.dark ? 0.45 : 0.30
+        }
+
+        Image {
+            width: 520
+            height: 520
+            x: -150
+            y: root.height - 380
+            source: "qrc:/resources/glow_cyan.png"
+            opacity: root.dark ? 0.32 : 0.24
         }
     }
 
@@ -902,9 +954,57 @@ Window {
                                 }
 
                                 MouseArea {
+                                    id: gridItemArea
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: pageModel.setProperty(index, "checked", !checked)
+                                    preventStealing: false
+                                    property real startX: 0
+                                    property real startY: 0
+                                    property bool selecting: false
+                                    property bool moved: false
+                                    property bool targetValue: true
+                                    property int lastIndex: -1
+
+                                    onPressed: {
+                                        startX = mouse.x;
+                                        startY = mouse.y;
+                                        selecting = false;
+                                        moved = false;
+                                        lastIndex = index;
+                                    }
+                                    onPositionChanged: {
+                                        var dx = Math.abs(mouse.x - startX);
+                                        var dy = Math.abs(mouse.y - startY);
+                                        if (dx > 10 || dy > 10)
+                                            moved = true;
+                                        if (selecting) {
+                                            var pt = mapToItem(pageGrid, mouse.x, mouse.y);
+                                            var idx = pageGrid.indexAt(pt.x, pt.y);
+                                            if (idx >= 0 && idx !== lastIndex) {
+                                                lastIndex = idx;
+                                                pageModel.setProperty(idx, "checked", targetValue);
+                                            }
+                                            return;
+                                        }
+                                        if (!moved)
+                                            return;
+                                        // 仅横向滑动进入多选，纵向滑动交给网格滚动
+                                        if (dx > 14 && dx >= dy) {
+                                            selecting = true;
+                                            targetValue = !checked;
+                                            pageModel.setProperty(index, "checked", targetValue);
+                                            lastIndex = index;
+                                        }
+                                    }
+                                    onReleased: {
+                                        if (!moved)
+                                            pageModel.setProperty(index, "checked", !checked);
+                                        selecting = false;
+                                    }
+                                    onCanceled: {
+                                        selecting = false;
+                                        moved = true;
+                                    }
                                 }
                             }
                         }
@@ -2091,5 +2191,6 @@ Window {
             AppSettings.quality = 80;
         if (!AppSettings.guideDone)
             guidePopup.open();
+        BiliClient.checkShareText();
     }
 }

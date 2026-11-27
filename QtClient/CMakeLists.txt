@@ -9,6 +9,8 @@ find_package(Qt6 6.6 REQUIRED COMPONENTS Quick QuickControls2 Network)
 
 qt_standard_project_setup()
 
+set(app_icon_resource_windows "${CMAKE_CURRENT_SOURCE_DIR}/resources/app.ico")
+
 qt_add_executable(BiliDownloader
     src/main.cpp
     src/appsettings.h
@@ -25,6 +27,9 @@ qt_add_resources(BiliDownloader "qml"
     PREFIX "/"
     FILES
         qml/Main.qml
+        resources/glow_pink.png
+        resources/glow_purple.png
+        resources/glow_cyan.png
 )
 
 target_include_directories(BiliDownloader PRIVATE src)
