@@ -205,6 +205,119 @@ QString publishViaMediaStore(const QString &localFile, const QString &displayNam
 
 } // namespace
 
+static QJniObject s_wakeLock;
+
+void AndroidUtils::notifyFinished(const QString &title, const QString &path)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniObject serviceName = QJniObject::fromString(QStringLiteral("notification"));
+    QJniObject nm = context.callObjectMethod(
+        "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", serviceName.object());
+    if (!nm.isValid())
+        return;
+
+    const jint sdk = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
+    QJniObject channelId = QJniObject::fromString(QStringLiteral("bili_download"));
+    QJniObject channelName = QJniObject::fromString(QStringLiteral("下载"));
+
+    QJniObject builder;
+    if (sdk >= 26) {
+        QJniObject channel("android/app/NotificationChannel",
+                           "(Ljava/lang/String;Ljava/lang/CharSequence;I)V",
+                           channelId.object(), channelName.object(), jint(2));
+        nm.callMethod<void>("createNotificationChannel", "(Landroid/app/NotificationChannel;)V",
+                            channel.object());
+        builder = QJniObject("android/app/Notification$Builder",
+                             "(Landroid/content/Context;Ljava/lang/String;)V",
+                             context.object(), channelId.object());
+    } else {
+        builder = QJniObject("android/app/Notification$Builder",
+                             "(Landroid/content/Context;)V", context.object());
+    }
+    if (!builder.isValid())
+        return;
+
+    const jint icon = QJniObject::getStaticField<jint>("android/R$drawable", "stat_sys_download_done");
+    QJniObject titleText = QJniObject::fromString(title);
+    QJniObject pathText = QJniObject::fromString(path);
+    builder.callObjectMethod("setSmallIcon", "(I)Landroid/app/Notification$Builder;", icon);
+    builder.callObjectMethod("setContentTitle",
+                             "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+                             titleText.object());
+    builder.callObjectMethod("setContentText",
+                             "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+                             pathText.object());
+    builder.callMethod<void>("setAutoCancel", "(Z)V", jboolean(true));
+    QJniObject notification = builder.callObjectMethod(
+        "build", "()Landroid/app/Notification;");
+    if (!notification.isValid())
+        return;
+
+    static jint nextId = 1;
+    nm.callMethod<void>("notify", "(ILandroid/app/Notification;)V", nextId++, notification.object());
+}
+
+void AndroidUtils::setKeepAwake(bool keep)
+{
+    if (keep) {
+        if (s_wakeLock.isValid())
+            return;
+        QJniObject context = QNativeInterface::QAndroidApplication::context();
+        if (!context.isValid())
+            return;
+        QJniObject serviceName = QJniObject::fromString(QStringLiteral("power"));
+        QJniObject pm = context.callObjectMethod(
+            "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", serviceName.object());
+        if (!pm.isValid())
+            return;
+        QJniObject tag = QJniObject::fromString(QStringLiteral("BiliDownloader:download"));
+        QJniObject lock = pm.callObjectMethod(
+            "newWakeLock", "(ILjava/lang/String;)Landroid/os/PowerManager$WakeLock;",
+            jint(1), tag.object());
+        if (!lock.isValid())
+            return;
+        lock.callMethod<void>("acquire", "()V");
+        s_wakeLock = lock;
+    } else if (s_wakeLock.isValid()) {
+        s_wakeLock.callMethod<void>("release", "()V");
+        s_wakeLock = QJniObject();
+    }
+}
+
+void AndroidUtils::openDownloadsDir(const QString &relativePath)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniObject rel = QJniObject::fromString(relativePath);
+    QJniObject encoded = QJniObject::callStaticObjectMethod(
+        "android/net/Uri", "encode", "(Ljava/lang/String;)Ljava/lang/String;", rel.object());
+    if (!encoded.isValid())
+        return;
+    QJniObject url = QJniObject::fromString(
+        QStringLiteral("content://com.android.externalstorage.documents/document/primary%3A")
+        + encoded.toString());
+    QJniObject uri = QJniObject::callStaticObjectMethod(
+        "android/net/Uri", "parse", "(Ljava/lang/String;)Landroid/net/Uri;", url.object());
+    if (!uri.isValid())
+        return;
+
+    QJniObject action = QJniObject::fromString(QStringLiteral("android.intent.action.VIEW"));
+    QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V", action.object());
+    QJniObject type = QJniObject::fromString(QStringLiteral("vnd.android.document/directory"));
+    intent.callObjectMethod("setDataAndType",
+                            "(Landroid/net/Uri;Ljava/lang/String;)Landroid/content/Intent;",
+                            uri.object(), type.object());
+    intent.callObjectMethod("addFlags",
+                            "(I)Landroid/content/Intent;", jint(0x10000000));
+    QJniEnvironment env;
+    context.callMethod<void>("startActivity", "(Landroid/content/Intent;)V", intent.object());
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 QString AndroidUtils::publishToDownloads(const QString &localFile, const QString &displayName,
                                          const QString &subDir)
 {

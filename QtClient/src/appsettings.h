@@ -12,6 +12,8 @@ class AppSettings : public QObject
     Q_PROPERTY(int quality READ quality WRITE setQuality NOTIFY qualityChanged)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
     Q_PROPERTY(int maxParallel READ maxParallel WRITE setMaxParallel NOTIFY maxParallelChanged)
+    Q_PROPERTY(int retryCount READ retryCount WRITE setRetryCount NOTIFY retryCountChanged)
+    Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
 
 public:
     static AppSettings *instance();
@@ -30,6 +32,14 @@ public:
     int maxParallel() const { return m_maxParallel; }
     void setMaxParallel(int n);
 
+    /// 失败自动重试次数（0-3）
+    int retryCount() const { return m_retryCount; }
+    void setRetryCount(int n);
+
+    /// 主题：0 跟随系统，1 深色，2 浅色
+    int themeMode() const { return m_themeMode; }
+    void setThemeMode(int m);
+
     /// 默认保存目录（各平台不同）
     static QString defaultOutputDir();
 
@@ -40,6 +50,8 @@ signals:
     void qualityChanged();
     void modeChanged();
     void maxParallelChanged();
+    void retryCountChanged();
+    void themeModeChanged();
 
 private:
     explicit AppSettings(QObject *parent = nullptr);
@@ -48,4 +60,6 @@ private:
     int m_quality = 80;
     int m_mode = 0;
     int m_maxParallel = 3;
+    int m_retryCount = 2;
+    int m_themeMode = 1;
 };

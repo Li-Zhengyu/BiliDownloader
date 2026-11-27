@@ -6,6 +6,10 @@
 #include <QStandardPaths>
 #include <QUrl>
 
+#ifdef Q_OS_ANDROID
+#include "androidutils.h"
+#endif
+
 namespace {
 QSettings settings()
 {
@@ -21,6 +25,8 @@ AppSettings::AppSettings(QObject *parent)
     m_quality = s.value(QStringLiteral("quality"), 80).toInt();
     m_mode = s.value(QStringLiteral("mode"), 0).toInt();
     m_maxParallel = qBound(1, s.value(QStringLiteral("maxParallel"), 3).toInt(), 4);
+    m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
+    m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
 }
 
 AppSettings *AppSettings::instance()
@@ -67,6 +73,26 @@ void AppSettings::setMaxParallel(int n)
     emit maxParallelChanged();
 }
 
+void AppSettings::setRetryCount(int n)
+{
+    n = qBound(0, n, 3);
+    if (n == m_retryCount)
+        return;
+    m_retryCount = n;
+    settings().setValue(QStringLiteral("retryCount"), n);
+    emit retryCountChanged();
+}
+
+void AppSettings::setThemeMode(int m)
+{
+    m = qBound(0, m, 2);
+    if (m == m_themeMode)
+        return;
+    m_themeMode = m;
+    settings().setValue(QStringLiteral("themeMode"), m);
+    emit themeModeChanged();
+}
+
 QString AppSettings::defaultOutputDir()
 {
 #if defined(Q_OS_ANDROID)
@@ -90,6 +116,10 @@ QString AppSettings::displayOutputDir() const
 
 void AppSettings::openOutputDir() const
 {
+#if defined(Q_OS_ANDROID)
+    AndroidUtils::openDownloadsDir(QStringLiteral("Download/B站视频"));
+#else
     QDir().mkpath(m_outputDir);
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_outputDir));
+#endif
 }

@@ -15,15 +15,28 @@ Window {
     title: "B站下载器"
     color: cBg
 
-    readonly property color cBg: "#0e1015"
-    readonly property color cCard: "#161a22"
-    readonly property color cCardSoft: "#12151c"
-    readonly property color cInput: "#1d2230"
-    readonly property color cBorder: "#252b38"
-    readonly property color cText: "#e9ecf4"
-    readonly property color cSub: "#8a93a8"
+    // 主题：0 跟随系统，1 深色，2 浅色
+    readonly property bool dark: AppSettings.themeMode === 1
+                                 || (AppSettings.themeMode === 0
+                                     && Application.styleHints.colorScheme === Qt.Dark)
+
+    readonly property color cBg: dark ? "#0e1015" : "#eef1f7"
+    readonly property color cCard: dark ? "#161a22" : "#ffffff"
+    readonly property color cCardSoft: dark ? "#12151c" : "#f5f7fb"
+    readonly property color cInput: dark ? "#1d2230" : "#e9edf5"
+    readonly property color cBorder: dark ? "#252b38" : "#dbe1ec"
+    readonly property color cText: dark ? "#e9ecf4" : "#1b1f27"
+    readonly property color cSub: dark ? "#8a93a8" : "#68718a"
     readonly property color cAccent: "#fb7299"
-    readonly property color cAccentDeep: "#e15f85"
+    readonly property color cAccentDeep: dark ? "#e15f85" : "#e8578a"
+    readonly property color cChip: dark ? "#1c2130" : "#e9edf5"
+    readonly property color cHover: dark ? "#252b38" : "#e2e7f1"
+    readonly property color cTrack: dark ? "#252b38" : "#e2e7f1"
+    readonly property color cSelect: dark ? "#1f2431" : "#fde8ee"
+    readonly property color cSelectBorder: dark ? "#3a4152" : "#f6b3c5"
+    readonly property color cCheckBorder: dark ? "#4a5265" : "#b9c2d4"
+    readonly property color cToastBg: dark ? "#e6242936" : "#f2ffffff"
+    readonly property color cToastBorder: dark ? "#323a4b" : "#dbe1ec"
 
     readonly property bool wide: width >= 820
 
@@ -200,7 +213,7 @@ Window {
                     width: Math.max(76, loginLabel.implicitWidth + 24)
                     height: 30
                     radius: 15
-                    color: "#1c2130"
+                    color: cChip
                     border.color: BiliClient.loggedIn ? cAccent : cBorder
                     Text {
                         id: loginLabel
@@ -222,7 +235,7 @@ Window {
                     width: 76
                     height: 30
                     radius: 15
-                    color: "#1c2130"
+                    color: cChip
                     border.color: cBorder
                     Text {
                         anchors.centerIn: parent
@@ -242,7 +255,7 @@ Window {
                     height: 30
                     radius: 15
                     visible: root.wide
-                    color: "#1c2130"
+                    color: cChip
                     border.color: cBorder
                     Text {
                         anchors.centerIn: parent
@@ -421,7 +434,7 @@ Window {
                                         width: 56
                                         height: 22
                                         radius: 11
-                                        color: "#2a1b22"
+                                        color: cSelect
                                         Text {
                                             anchors.centerIn: parent
                                             text: "BV 号"
@@ -518,7 +531,7 @@ Window {
                                         width: modeLabel.implicitWidth + 30
                                         height: 32
                                         radius: 16
-                                        color: AppSettings.mode === modelData.value ? "#2b2030" : cInput
+                                        color: AppSettings.mode === modelData.value ? cSelect : cInput
                                         border.color: AppSettings.mode === modelData.value ? cAccent : cBorder
 
                                         Text {
@@ -645,8 +658,8 @@ Window {
                                 width: pageList.width
                                 height: 44
                                 radius: 8
-                                color: checked ? "#1f2431" : cCardSoft
-                                border.color: checked ? "#3a4152" : "transparent"
+                                color: checked ? cSelect : cCardSoft
+                                border.color: checked ? cSelectBorder : "transparent"
                                 border.width: 1
 
                                 RowLayout {
@@ -660,7 +673,7 @@ Window {
                                         height: 18
                                         radius: 5
                                         color: checked ? cAccent : "transparent"
-                                        border.color: checked ? cAccent : "#4a5265"
+                                        border.color: checked ? cAccent : cCheckBorder
                                         border.width: 1
 
                                         Text {
@@ -733,7 +746,7 @@ Window {
                     width: 62
                     height: 28
                     radius: 14
-                    color: settingsHover.hovered ? "#252b38" : "transparent"
+                    color: settingsHover.hovered ? cHover : "transparent"
                     border.color: cBorder
 
                     Text {
@@ -756,7 +769,7 @@ Window {
                     width: 78
                     height: 28
                     radius: 14
-                    color: openHover.hovered ? "#252b38" : "transparent"
+                    color: openHover.hovered ? cHover : "transparent"
                     border.color: cBorder
 
                     Text {
@@ -771,7 +784,11 @@ Window {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: AppSettings.openOutputDir()
+                        onClicked: {
+                            AppSettings.openOutputDir();
+                            if (Qt.platform.os === "android")
+                                root.toast("文件位置：文件管理 → 下载 → B站视频");
+                        }
                     }
                 }
             }
@@ -787,8 +804,8 @@ Window {
         width: Math.min(560, toastText.implicitWidth + 44)
         height: 38
         radius: 19
-        color: "#e6242936"
-        border.color: "#323a4b"
+        color: cToastBg
+        border.color: cToastBorder
         opacity: 0
         visible: opacity > 0
 
@@ -831,6 +848,30 @@ Window {
                     color: cText
                     font.pixelSize: 16
                     font.bold: true
+                }
+
+                Text {
+                    visible: DownloadManager.activeCount > 0
+                    text: "暂停全部"
+                    color: cSub
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: DownloadManager.pauseAll()
+                    }
+                }
+
+                Text {
+                    visible: DownloadManager.pausedCount > 0
+                    text: "继续全部"
+                    color: cSub
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: DownloadManager.resumeAll()
+                    }
                 }
 
                 Text {
@@ -900,7 +941,7 @@ Window {
 
                             Text {
                                 text: stateText
-                                color: state === 2 ? "#69d08a" : (state === 3 ? "#ff7b8a" : cSub)
+                                color: taskState === 2 ? "#69d08a" : (taskState === 3 ? "#ff7b8a" : cSub)
                                 font.pixelSize: 11
                             }
                         }
@@ -909,13 +950,13 @@ Window {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 5
                             radius: 2.5
-                            color: "#252b38"
+                            color: cTrack
 
                             Rectangle {
                                 width: parent.width * Math.max(0, Math.min(1, progress))
                                 height: parent.height
                                 radius: parent.radius
-                                color: state === 2 ? "#69d08a" : cAccent
+                                color: taskState === 2 ? "#69d08a" : cAccent
                             }
                         }
 
@@ -925,25 +966,59 @@ Window {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: (state === 3 ? error : step) + (speedText ? "  ·  " + speedText : "")
-                                color: state === 3 ? "#ff7b8a" : cSub
+                                text: (taskState === 3 ? error : step) + (speedText ? "  ·  " + speedText : "")
+                                color: taskState === 3 ? "#ff7b8a" : cSub
                                 font.pixelSize: 10
                                 elide: Text.ElideRight
                             }
 
-                            Text {
-                                visible: state === 0 || state === 1 || state === 3 || state === 4
-                                text: (state === 3 || state === 4) ? "重试" : "取消"
-                                color: (state === 3 || state === 4) ? cAccent : cSub
-                                font.pixelSize: 11
-                                MouseArea {
-                                    anchors.fill: parent
-                                    cursorShape: Qt.PointingHandCursor
-                                    onClicked: {
-                                        if (state === 3 || state === 4)
-                                            DownloadManager.retry(index);
-                                        else
-                                            DownloadManager.cancel(index);
+                            Row {
+                                spacing: 12
+
+                                Text {
+                                    visible: taskState === 0 || taskState === 1
+                                    text: "暂停"
+                                    color: cSub
+                                    font.pixelSize: 11
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: DownloadManager.pause(index)
+                                    }
+                                }
+
+                                Text {
+                                    visible: taskState === 5
+                                    text: "继续"
+                                    color: cAccent
+                                    font.pixelSize: 11
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: DownloadManager.resume(index)
+                                    }
+                                }
+
+                                Text {
+                                    visible: taskState === 3 || taskState === 4
+                                    text: "重试"
+                                    color: cAccent
+                                    font.pixelSize: 11
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: DownloadManager.retry(index)
+                                    }
+                                }
+
+                                Text {
+                                    text: "删除"
+                                    color: cSub
+                                    font.pixelSize: 11
+                                    MouseArea {
+                                        anchors.fill: parent
+                                        cursorShape: Qt.PointingHandCursor
+                                        onClicked: DownloadManager.removeTask(index)
                                     }
                                 }
                             }
@@ -1157,7 +1232,7 @@ Window {
     Popup {
         id: settingsPopup
         width: Math.min(root.width - 40, 460)
-        height: settingsCol.implicitHeight + 40
+        height: Math.min(settingsCol.implicitHeight + 40, root.height - 40)
         anchors.centerIn: parent
         modal: true
         padding: 20
@@ -1262,7 +1337,11 @@ Window {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: AppSettings.openOutputDir()
+                        onClicked: {
+                            AppSettings.openOutputDir();
+                            if (Qt.platform.os === "android")
+                                root.toast("文件位置：文件管理 → 下载 → B站视频");
+                        }
                     }
                 }
             }
@@ -1296,6 +1375,79 @@ Window {
                             anchors.fill: parent
                             cursorShape: Qt.PointingHandCursor
                             onClicked: AppSettings.maxParallel = modelData
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "失败重试次数"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: [0, 1, 2, 3]
+                    delegate: Rectangle {
+                        width: 52
+                        height: 32
+                        radius: 16
+                        color: AppSettings.retryCount === modelData ? cAccent : cInput
+                        border.color: AppSettings.retryCount === modelData ? cAccent : cBorder
+                        Text {
+                            anchors.centerIn: parent
+                            text: "" + modelData
+                            color: AppSettings.retryCount === modelData ? "#ffffff" : cText
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.retryCount = modelData
+                        }
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "主题"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 8
+
+                Repeater {
+                    model: [
+                        { label: "跟随系统", value: 0 },
+                        { label: "深色", value: 1 },
+                        { label: "浅色", value: 2 }
+                    ]
+                    delegate: Rectangle {
+                        width: themeLabel.implicitWidth + 26
+                        height: 32
+                        radius: 16
+                        color: AppSettings.themeMode === modelData.value ? cAccent : cInput
+                        border.color: AppSettings.themeMode === modelData.value ? cAccent : cBorder
+                        Text {
+                            id: themeLabel
+                            anchors.centerIn: parent
+                            text: modelData.label
+                            color: AppSettings.themeMode === modelData.value ? "#ffffff" : cText
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: AppSettings.themeMode = modelData.value
                         }
                     }
                 }

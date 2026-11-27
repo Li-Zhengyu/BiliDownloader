@@ -49,7 +49,7 @@ if(ANDROID)
         QT_ANDROID_VERSION_CODE 20000
         QT_ANDROID_MIN_SDK_VERSION 23
         QT_ANDROID_TARGET_SDK_VERSION 34
-        QT_ANDROID_PERMISSIONS "android.permission.WRITE_EXTERNAL_STORAGE;android.permission.READ_EXTERNAL_STORAGE"
+        QT_ANDROID_PERMISSIONS "android.permission.WRITE_EXTERNAL_STORAGE;android.permission.READ_EXTERNAL_STORAGE;android.permission.WAKE_LOCK;android.permission.POST_NOTIFICATIONS;android.permission.VIBRATE"
         QT_ANDROID_EXTRA_LIBS
             "${CMAKE_CURRENT_SOURCE_DIR}/android/openssl/${CMAKE_ANDROID_ARCH_ABI}/libcrypto_3.so;${CMAKE_CURRENT_SOURCE_DIR}/android/openssl/${CMAKE_ANDROID_ARCH_ABI}/libssl_3.so"
     )
