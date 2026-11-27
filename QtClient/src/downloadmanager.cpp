@@ -207,6 +207,15 @@ int DownloadManager::pausedCount() const
     return n;
 }
 
+int DownloadManager::endedCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Done || t.state == Failed || t.state == Canceled)
+            ++n;
+    return n;
+}
+
 QString DownloadManager::localOutputDir() const
 {
     return stagingDir();
