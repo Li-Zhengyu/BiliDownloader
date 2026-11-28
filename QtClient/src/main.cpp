@@ -48,7 +48,7 @@ int main(int argc, char *argv[])
     app.setApplicationName(QStringLiteral("BiliDownloader"));
     app.setApplicationDisplayName(QStringLiteral("B站下载器"));
     app.setOrganizationName(QStringLiteral("BiliDownloader"));
-    app.setApplicationVersion(QStringLiteral("2.0.0"));
+    app.setApplicationVersion(QStringLiteral("2.0.1"));
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
