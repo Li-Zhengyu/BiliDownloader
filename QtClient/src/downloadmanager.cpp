@@ -97,6 +97,9 @@ DownloadManager::DownloadManager(QObject *parent)
     , m_nam(new QNetworkAccessManager(this))
 {
     restoreHistory();
+    // 任务数量变化时同步后台常驻服务
+    connect(this, &DownloadManager::countsChanged, this, [this] { updateNotification(); });
+    updateNotification();
 }
 
 void DownloadManager::restoreHistory()
@@ -817,7 +820,7 @@ void DownloadManager::updateNotification()
 #ifdef Q_OS_ANDROID
     const int active = activeCount();
     if (active == 0) {
-        AndroidUtils::cancelDownloadProgress();
+        AndroidUtils::updateBackgroundService(false, 0, 0, taskCount());
         return;
     }
     double sum = 0;
@@ -827,7 +830,8 @@ void DownloadManager::updateNotification()
         else if (t.state == Paused)
             sum += t.progress;
     }
-    AndroidUtils::showDownloadProgress(qBound(0, int(sum / active * 100.0), 100), active);
+    AndroidUtils::updateBackgroundService(true, qBound(0, int(sum / active * 100.0), 100), active,
+                                          taskCount());
 #endif
 }
 

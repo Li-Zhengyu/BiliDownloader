@@ -10,11 +10,11 @@ QString publishToDownloads(const QString &localFile, const QString &displayName,
 /// 发送“下载完成”通知
 void notifyFinished(const QString &title, const QString &path);
 
-/// 显示/更新进行中的下载进度通知（常驻，不打扰）
-void showDownloadProgress(int percent, int activeCount);
+/// 同步后台常驻前台服务与通知：下载中显示进度，有任务时保持后台驻留
+void updateBackgroundService(bool downloading, int percent, int activeCount, int taskCount);
 
-/// 移除下载进度通知
-void cancelDownloadProgress();
+/// 通知服务应用是否在前台可见（后台且无下载任务时 5 分钟后自动停止）
+void setAppVisible(bool visible);
 
 /// 下载期间持有 CPU 唤醒锁，避免息屏/后台被系统挂起
 void setKeepAwake(bool keep);
