@@ -114,6 +114,8 @@ void DownloadManager::restoreHistory()
             continue;
         Task t;
         t.id = QStringLiteral("h%1").arg(++m_sequence);
+        t.bvid = o.value(QStringLiteral("bvid")).toString();
+        t.cid = o.value(QStringLiteral("cid")).toVariant().toLongLong();
         t.title = o.value(QStringLiteral("title")).toString();
         t.part = o.value(QStringLiteral("part")).toString();
         t.output = output;
@@ -133,6 +135,8 @@ void DownloadManager::persistHistory()
         QJsonObject o;
         o[QStringLiteral("title")] = t.title;
         o[QStringLiteral("part")] = t.part;
+        o[QStringLiteral("bvid")] = t.bvid;
+        o[QStringLiteral("cid")] = QString::number(t.cid);
         o[QStringLiteral("output")] = t.output;
         arr.append(o);
     }
@@ -308,6 +312,22 @@ QVariantMap DownloadManager::groupStats() const
         out[t.title] = g;
     }
     return out;
+}
+
+bool DownloadManager::isDownloaded(const QString &bvid, qint64 cid, const QString &part) const
+{
+    const QString targetPart = part.trimmed();
+    for (const Task &t : m_tasks) {
+        if (t.state != Done)
+            continue;
+        if (cid > 0 && t.cid == cid)
+            return true;
+        if (!bvid.isEmpty() && t.bvid == bvid) {
+            if (targetPart.isEmpty() || t.part.trimmed() == targetPart)
+                return true;
+        }
+    }
+    return false;
 }
 
 int DownloadManager::rowOf(const QString &id) const
