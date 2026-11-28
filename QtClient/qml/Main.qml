@@ -351,14 +351,6 @@ Window {
         root.saveSession();
     }
 
-    // 宫格框选：把 from..to 区间（含两端）统一设为 value
-    function applyGridSelection(from, to, value) {
-        var a = Math.max(0, Math.min(from, to));
-        var b = Math.min(pageModel.count - 1, Math.max(from, to));
-        for (var i = a; i <= b; i++)
-            pageModel.setProperty(i, "checked", value);
-    }
-
     // 刷新各分P的「已下载」标记
     function refreshDownloadedFlags() {
         for (var i = 0; i < pageModel.count; i++) {
@@ -1333,12 +1325,12 @@ Window {
                                     property bool selecting: false
                                     property bool moved: false
                                     property bool targetValue: true
-                                    property int anchorIndex: -1
                                     property int lastIndex: -1
                                     property bool longPressed: false
 
                                     function indexAtPoint(px, py) {
-                                        var pt = mapToItem(pageGrid, px, py);
+                                        // contentItem 才是滚动内容坐标系，indexAt 需要内容坐标
+                                        var pt = mapToItem(pageGrid.contentItem, px, py);
                                         var idx = pageGrid.indexAt(pt.x, pt.y);
                                         if (idx < 0) {
                                             var col = Math.floor(pt.x / pageGrid.cellWidth);
@@ -1356,7 +1348,6 @@ Window {
                                         selecting = false;
                                         moved = false;
                                         longPressed = false;
-                                        anchorIndex = index;
                                         lastIndex = index;
                                     }
                                     onPressAndHold: {
@@ -1371,20 +1362,25 @@ Window {
                                         if (adx > 8 || ady > 8)
                                             moved = true;
                                         if (!selecting) {
-                                            // 横向轻扫即进入多选（放宽判定），进入后锁定网格滚动，可继续上下框选
+                                            // 横向轻扫进入多选，之后只勾选手指划过的格子
                                             if (adx > 8 && adx >= ady * 0.7) {
                                                 selecting = true;
                                                 pageGrid.interactive = false;
                                                 targetValue = !checked;
-                                                root.applyGridSelection(anchorIndex, anchorIndex,
-                                                                        targetValue);
+                                                pageModel.setProperty(index, "checked", targetValue);
+                                                lastIndex = index;
                                             }
                                             return;
                                         }
                                         var idx = indexAtPoint(mouse.x, mouse.y);
                                         if (idx !== lastIndex) {
+                                            var step = idx > lastIndex ? 1 : -1;
+                                            for (var i = lastIndex + step; ; i += step) {
+                                                pageModel.setProperty(i, "checked", targetValue);
+                                                if (i === idx)
+                                                    break;
+                                            }
                                             lastIndex = idx;
-                                            root.applyGridSelection(anchorIndex, idx, targetValue);
                                         }
                                     }
                                     onReleased: {
