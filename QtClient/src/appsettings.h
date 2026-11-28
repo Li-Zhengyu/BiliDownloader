@@ -15,6 +15,7 @@ class AppSettings : public QObject
     Q_PROPERTY(int retryCount READ retryCount WRITE setRetryCount NOTIFY retryCountChanged)
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool guideDone READ guideDone WRITE setGuideDone NOTIFY guideDoneChanged)
+    Q_PROPERTY(bool tourDone READ tourDone WRITE setTourDone NOTIFY tourDoneChanged)
     Q_PROPERTY(int windowWidth READ windowWidth NOTIFY windowSizeChanged)
     Q_PROPERTY(int windowHeight READ windowHeight NOTIFY windowSizeChanged)
     Q_PROPERTY(QString lastSessionJson READ lastSessionJson WRITE setLastSessionJson
@@ -48,6 +49,10 @@ public:
     /// 是否已完成首启引导
     bool guideDone() const { return m_guideDone; }
     void setGuideDone(bool done);
+
+    /// 是否已完成新手分步引导
+    bool tourDone() const { return m_tourDone; }
+    void setTourDone(bool done);
 
     /// 上次窗口尺寸（0 表示未保存过）
     int windowWidth() const { return m_windowWidth; }
@@ -85,6 +90,7 @@ signals:
     void retryCountChanged();
     void themeModeChanged();
     void guideDoneChanged();
+    void tourDoneChanged();
     void windowSizeChanged();
     void lastSessionJsonChanged();
 
@@ -98,6 +104,7 @@ private:
     int m_retryCount = 2;
     int m_themeMode = 1;
     bool m_guideDone = false;
+    bool m_tourDone = false;
     int m_windowWidth = 0;
     int m_windowHeight = 0;
     QString m_lastSessionJson;
