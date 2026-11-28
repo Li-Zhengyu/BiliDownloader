@@ -1190,6 +1190,18 @@ Window {
                 }
 
                 Text {
+                    visible: DownloadManager.failedCount > 0
+                    text: "重试失败(" + DownloadManager.failedCount + ")"
+                    color: cAccent
+                    font.pixelSize: 12
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: DownloadManager.retryFailed()
+                    }
+                }
+
+                Text {
                     text: "清理已结束"
                     color: cAccent
                     font.pixelSize: 12
@@ -1337,7 +1349,9 @@ Window {
 
                             Text {
                                 Layout.fillWidth: true
-                                text: (taskState === 3 ? error : step) + (speedText ? "  ·  " + speedText : "")
+                                text: (taskState === 3 ? error : step)
+                                      + (speedText ? "  ·  " + speedText : "")
+                                      + (etaText ? "  ·  " + etaText : "")
                                 color: taskState === 3 ? "#ff7b8a" : cSub
                                 font.pixelSize: 10
                                 elide: Text.ElideRight

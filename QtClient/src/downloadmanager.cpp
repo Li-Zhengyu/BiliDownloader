@@ -194,6 +194,21 @@ QVariant DownloadManager::data(const QModelIndex &index, int role) const
         return t.output;
     case ModeRole:
         return t.mode;
+    case EtaRole: {
+        if (t.state != Running || t.totalBytes <= 0 || t.bytes >= t.totalBytes)
+            return QString();
+        const double speed = t.speedMBs * 1024.0 * 1024.0;
+        if (speed < 1024.0)
+            return QString();
+        const int secs = static_cast<int>((t.totalBytes - t.bytes) / speed);
+        if (secs <= 0 || secs > 86400)
+            return QString();
+        if (secs >= 3600)
+            return QStringLiteral("剩余 %1 小时 %2 分").arg(secs / 3600).arg(secs % 3600 / 60);
+        if (secs >= 60)
+            return QStringLiteral("剩余 %1 分 %2 秒").arg(secs / 60).arg(secs % 60);
+        return QStringLiteral("剩余 %1 秒").arg(secs);
+    }
     }
     return {};
 }
@@ -211,6 +226,7 @@ QHash<int, QByteArray> DownloadManager::roleNames() const
         {ErrorRole, "error"},
         {OutputRole, "outputPath"},
         {ModeRole, "mode"},
+        {EtaRole, "etaText"},
     };
 }
 
@@ -246,6 +262,15 @@ int DownloadManager::pausedCount() const
     int n = 0;
     for (const Task &t : m_tasks)
         if (t.state == Paused)
+            ++n;
+    return n;
+}
+
+int DownloadManager::failedCount() const
+{
+    int n = 0;
+    for (const Task &t : m_tasks)
+        if (t.state == Failed)
             ++n;
     return n;
 }
@@ -874,6 +899,19 @@ void DownloadManager::finishTask(const QString &id, const QString &path)
     pump();
 }
 
+bool DownloadManager::isRetryableError(const QString &error)
+{
+    static const QStringList fatal = {
+        QStringLiteral("ffmpeg"), QStringLiteral("未找到"), QStringLiteral("该画质"),
+        QStringLiteral("未获取到"), QStringLiteral("空间不足"), QStringLiteral("无法写入"),
+        QStringLiteral("字幕内容为空"), QStringLiteral("合流失败")
+    };
+    for (const QString &f : fatal)
+        if (error.contains(f))
+            return false;
+    return true;
+}
+
 void DownloadManager::failTask(const QString &id, const QString &error)
 {
     const int row = rowOf(id);
@@ -882,6 +920,24 @@ void DownloadManager::failTask(const QString &id, const QString &error)
     Task &t = m_tasks[row];
     if (t.state == Canceled || t.state == Paused)
         return;
+    // 网络类错误自动重试，最多 2 次（1.5s / 3s 退避）
+    if (t.retries < 2 && isRetryableError(error)) {
+        ++t.retries;
+        t.state = Waiting;
+        t.error.clear();
+        t.speedMBs = 0;
+        t.step = QStringLiteral("网络异常，第 %1 次自动重试…").arg(t.retries);
+        emit dataChanged(index(row), index(row));
+        emit countsChanged();
+        emit message(QStringLiteral("%1 · %2").arg(t.displayTitle(), t.step), false);
+        QTimer::singleShot(1500 * t.retries, this, [this, id] {
+            const int r = rowOf(id);
+            if (r >= 0 && m_tasks.at(r).state == Waiting)
+                pump();
+        });
+        pump();
+        return;
+    }
     t.state = Failed;
     t.error = error;
     t.speedMBs = 0;
@@ -1016,8 +1072,30 @@ void DownloadManager::retry(int row)
     t.speedMBs = 0;
     t.error.clear();
     t.output.clear();
+    t.retries = 0;
     t.step = QStringLiteral("等待中");
     emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    pump();
+}
+
+void DownloadManager::retryFailed()
+{
+    for (int i = 0; i < m_tasks.size(); ++i) {
+        if (m_tasks.at(i).state != Failed)
+            continue;
+        Task &t = m_tasks[i];
+        t.state = Waiting;
+        t.progress = 0;
+        t.bytes = 0;
+        t.totalBytes = 0;
+        t.speedMBs = 0;
+        t.error.clear();
+        t.output.clear();
+        t.retries = 0;
+        t.step = QStringLiteral("等待中");
+        emit dataChanged(index(i), index(i));
+    }
     emit countsChanged();
     pump();
 }
