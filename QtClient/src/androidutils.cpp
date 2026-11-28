@@ -259,6 +259,98 @@ void AndroidUtils::notifyFinished(const QString &title, const QString &path)
     nm.callMethod<void>("notify", "(ILandroid/app/Notification;)V", nextId++, notification.object());
 }
 
+void AndroidUtils::showDownloadProgress(int percent, int activeCount)
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniObject serviceName = QJniObject::fromString(QStringLiteral("notification"));
+    QJniObject nm = context.callObjectMethod(
+        "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", serviceName.object());
+    if (!nm.isValid())
+        return;
+
+    const jint sdk = QJniObject::getStaticField<jint>("android/os/Build$VERSION", "SDK_INT");
+    QJniObject channelId = QJniObject::fromString(QStringLiteral("bili_download"));
+    QJniObject channelName = QJniObject::fromString(QStringLiteral("下载"));
+
+    QJniObject builder;
+    if (sdk >= 26) {
+        QJniObject channel("android/app/NotificationChannel",
+                           "(Ljava/lang/String;Ljava/lang/CharSequence;I)V",
+                           channelId.object(), channelName.object(), jint(1));
+        channel.callMethod<void>("setShowBadge", "(Z)V", jboolean(false));
+        nm.callMethod<void>("createNotificationChannel", "(Landroid/app/NotificationChannel;)V",
+                            channel.object());
+        builder = QJniObject("android/app/Notification$Builder",
+                             "(Landroid/content/Context;Ljava/lang/String;)V",
+                             context.object(), channelId.object());
+    } else {
+        builder = QJniObject("android/app/Notification$Builder",
+                             "(Landroid/content/Context;)V", context.object());
+    }
+    if (!builder.isValid())
+        return;
+
+    const jint icon = QJniObject::getStaticField<jint>("android/R$drawable", "stat_sys_download");
+    builder.callObjectMethod("setSmallIcon", "(I)Landroid/app/Notification$Builder;", icon);
+
+    QJniObject titleText = QJniObject::fromString(
+        activeCount > 1 ? QStringLiteral("正在下载 %1 个任务").arg(activeCount)
+                        : QStringLiteral("正在下载"));
+    QJniObject bodyText = QJniObject::fromString(QStringLiteral("%1%").arg(percent));
+    builder.callObjectMethod("setContentTitle",
+                             "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+                             titleText.object());
+    builder.callObjectMethod("setContentText",
+                             "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
+                             bodyText.object());
+    builder.callObjectMethod("setProgress", "(IIZ)Landroid/app/Notification$Builder;",
+                             jint(100), jint(percent), jboolean(false));
+    builder.callMethod<void>("setOngoing", "(Z)V", jboolean(true));
+    builder.callMethod<void>("setOnlyAlertOnce", "(Z)V", jboolean(true));
+
+    // 点击打开应用
+    QJniObject pm = context.callObjectMethod("getPackageManager",
+                                             "()Landroid/content/pm/PackageManager;");
+    QJniObject pkg = context.callObjectMethod("getPackageName", "()Ljava/lang/String;");
+    if (pm.isValid() && pkg.isValid()) {
+        QJniObject launch = pm.callObjectMethod(
+            "getLaunchIntentForPackage",
+            "(Ljava/lang/String;)Landroid/content/Intent;", pkg.object());
+        if (launch.isValid()) {
+            jint flags = 0x08000000; // FLAG_UPDATE_CURRENT
+            if (sdk >= 23)
+                flags |= 0x04000000; // FLAG_IMMUTABLE
+            QJniObject pi = QJniObject::callStaticObjectMethod(
+                "android/app/PendingIntent", "getActivity",
+                "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
+                context.object(), jint(0), launch.object(), flags);
+            if (pi.isValid())
+                builder.callObjectMethod(
+                    "setContentIntent",
+                    "(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;", pi.object());
+        }
+    }
+
+    QJniObject notification = builder.callObjectMethod("build", "()Landroid/app/Notification;");
+    if (!notification.isValid())
+        return;
+    nm.callMethod<void>("notify", "(ILandroid/app/Notification;)V", jint(1001), notification.object());
+}
+
+void AndroidUtils::cancelDownloadProgress()
+{
+    QJniObject context = QNativeInterface::QAndroidApplication::context();
+    if (!context.isValid())
+        return;
+    QJniObject serviceName = QJniObject::fromString(QStringLiteral("notification"));
+    QJniObject nm = context.callObjectMethod(
+        "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", serviceName.object());
+    if (nm.isValid())
+        nm.callMethod<void>("cancel", "(I)V", jint(1001));
+}
+
 void AndroidUtils::setKeepAwake(bool keep)
 {
     if (keep) {

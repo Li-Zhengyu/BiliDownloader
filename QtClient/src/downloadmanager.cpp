@@ -209,6 +209,8 @@ QVariant DownloadManager::data(const QModelIndex &index, int role) const
             return QStringLiteral("剩余 %1 分 %2 秒").arg(secs / 60).arg(secs % 60);
         return QStringLiteral("剩余 %1 秒").arg(secs);
     }
+    case GroupRole:
+        return t.title;
     }
     return {};
 }
@@ -227,6 +229,7 @@ QHash<int, QByteArray> DownloadManager::roleNames() const
         {OutputRole, "outputPath"},
         {ModeRole, "mode"},
         {EtaRole, "etaText"},
+        {GroupRole, "groupTitle"},
     };
 }
 
@@ -287,6 +290,21 @@ int DownloadManager::endedCount() const
 QString DownloadManager::localOutputDir() const
 {
     return stagingDir();
+}
+
+QVariantMap DownloadManager::groupStats() const
+{
+    QVariantMap out;
+    for (const Task &t : m_tasks) {
+        QVariantMap g = out.value(t.title).toMap();
+        g[QStringLiteral("total")] = g.value(QStringLiteral("total"), 0).toInt() + 1;
+        if (t.state == Done)
+            g[QStringLiteral("done")] = g.value(QStringLiteral("done"), 0).toInt() + 1;
+        if (t.state == Failed)
+            g[QStringLiteral("failed")] = g.value(QStringLiteral("failed"), 0).toInt() + 1;
+        out[t.title] = g;
+    }
+    return out;
 }
 
 int DownloadManager::rowOf(const QString &id) const
@@ -425,6 +443,7 @@ void DownloadManager::pump()
     }
 #ifdef Q_OS_ANDROID
     AndroidUtils::setKeepAwake(activeCount() > 0);
+    updateNotification();
 #endif
 }
 
@@ -782,7 +801,34 @@ void DownloadManager::setProgress(const QString &id, double lo, double hi, qint6
         t.lastTick = now;
         t.lastBytes = bytes;
     }
-    emit dataChanged(index(row), index(row), {ProgressRole, SpeedRole, StateTextRole});
+    emit dataChanged(index(row), index(row), {ProgressRole, SpeedRole, StateTextRole, EtaRole});
+
+#ifdef Q_OS_ANDROID
+    // 通知栏进度：约 1 秒更新一次，避免打扰
+    if (now - m_lastNotifTick >= 1000) {
+        m_lastNotifTick = now;
+        updateNotification();
+    }
+#endif
+}
+
+void DownloadManager::updateNotification()
+{
+#ifdef Q_OS_ANDROID
+    const int active = activeCount();
+    if (active == 0) {
+        AndroidUtils::cancelDownloadProgress();
+        return;
+    }
+    double sum = 0;
+    for (const Task &t : m_tasks) {
+        if (t.state == Running)
+            sum += t.progress;
+        else if (t.state == Paused)
+            sum += t.progress;
+    }
+    AndroidUtils::showDownloadProgress(qBound(0, int(sum / active * 100.0), 100), active);
+#endif
 }
 
 void DownloadManager::mergeFiles(const QString &id, const QString &vPath, const QString &aPath)

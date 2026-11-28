@@ -52,6 +52,27 @@ Window {
 
     property var info: null
     property bool pageGridView: false
+    property var groupStatsMap: ({})
+    property var groupCollapsed: ({})
+
+    function refreshGroupStats() {
+        groupStatsMap = DownloadManager.groupStats();
+    }
+
+    function toggleGroup(name) {
+        var copy = {};
+        var has = false;
+        for (var k in groupCollapsed) {
+            if (k === name) {
+                has = true;
+                continue;
+            }
+            copy[k] = true;
+        }
+        if (!has)
+            copy[name] = true;
+        groupCollapsed = copy;
+    }
     property string statusText: "粘贴视频链接或 BV 号，点击解析"
     property bool statusError: false
 
@@ -201,6 +222,7 @@ Window {
         function onTaskFinished(title, path) { root.toast("下载完成 · " + title); }
         function onTaskFailed(title, error) { root.toast("下载失败 · " + title + " · " + error); }
         function onMessage(text, error) { root.toast(text); }
+        function onCountsChanged() { root.refreshGroupStats(); }
     }
 
     Timer {
@@ -1276,12 +1298,74 @@ Window {
             }
 
             ListView {
+                id: taskList
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
                 spacing: 0
                 model: DownloadManager
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                section.property: "groupTitle"
+                section.criteria: ViewSection.FullString
+                section.delegate: Rectangle {
+                    readonly property var stats: root.groupStatsMap[section] || ({ total: 0, done: 0, failed: 0 })
+                    readonly property bool collapsed: root.groupCollapsed[section] === true
+                    width: ListView.view.width
+                    height: 34
+                    color: "transparent"
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.topMargin: 4
+                        anchors.bottomMargin: 2
+                        radius: 8
+                        color: cInput
+                        border.color: cBorder
+
+                        RowLayout {
+                            anchors.fill: parent
+                            anchors.leftMargin: 10
+                            anchors.rightMargin: 10
+                            spacing: 8
+
+                            Text {
+                                text: collapsed ? "+" : "-"
+                                color: cAccent
+                                font.pixelSize: 14
+                                font.bold: true
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: section
+                                color: cText
+                                font.pixelSize: 11
+                                font.bold: true
+                                elide: Text.ElideRight
+                            }
+
+                            Text {
+                                text: stats.done + "/" + stats.total
+                                color: stats.done === stats.total ? "#69d08a" : cSub
+                                font.pixelSize: 10
+                            }
+
+                            Text {
+                                visible: stats.failed > 0
+                                text: "失败 " + stats.failed
+                                color: "#ff7b8a"
+                                font.pixelSize: 10
+                            }
+                        }
+
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.toggleGroup(section)
+                        }
+                    }
+                }
 
                 add: Transition {
                     NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160 }
@@ -1292,11 +1376,15 @@ Window {
 
                 delegate: Item {
                     readonly property bool endedTask: taskState === 2 || taskState === 3 || taskState === 4
-                    readonly property bool shown: taskPopup.filter === 0
-                                                  || (taskPopup.filter === 1 ? !endedTask : endedTask)
+                    readonly property bool filtered: taskPopup.filter === 0
+                                                     || (taskPopup.filter === 1 ? !endedTask : endedTask)
+                    readonly property bool collapsed: root.groupCollapsed[groupTitle] === true
+                    readonly property bool shown: filtered && !collapsed
                     width: ListView.view.width
                     height: shown ? 82 : 0
                     visible: shown
+
+                    Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
 
                     Rectangle {
                         width: parent.width
@@ -2219,5 +2307,6 @@ Window {
         if (shared)
             root.handleShared(shared);
         BiliClient.startShareWatch();
+        root.refreshGroupStats();
     }
 }
