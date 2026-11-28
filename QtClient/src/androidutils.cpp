@@ -534,6 +534,37 @@ bool AndroidUtils::isBatteryOptimizationIgnored()
     return ignored;
 }
 
+void AndroidUtils::startWebLogin()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "startWebLogin", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+QString AndroidUtils::takeWebLoginCookie()
+{
+    QJniEnvironment env;
+    QJniObject cookie = QJniObject::callStaticObjectMethod(
+        "com/bilidownloader/qt/BiliActivity",
+        "takeLoginCookie", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return {};
+    }
+    return cookie.isValid() ? cookie.toString() : QString();
+}
+
+void AndroidUtils::clearWebLoginCookies()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "clearLoginCookies", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 QString AndroidUtils::publishToDownloads(const QString &localFile, const QString &displayName,
                                          const QString &subDir)
 {

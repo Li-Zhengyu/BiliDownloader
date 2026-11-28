@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -19,6 +20,7 @@
 #include <memory>
 
 #ifdef Q_OS_ANDROID
+#include "androidutils.h"
 #include <QJniObject>
 #endif
 
@@ -628,6 +630,40 @@ void BiliClient::stopQrLogin()
     }
 }
 
+void BiliClient::startWebLogin()
+{
+#ifdef Q_OS_ANDROID
+    AndroidUtils::startWebLogin();
+    if (!m_webLoginTimer) {
+        m_webLoginTimer = new QTimer(this);
+        m_webLoginTimer->setInterval(700);
+        connect(m_webLoginTimer, &QTimer::timeout, this, [this] {
+            const QString cookie = AndroidUtils::takeWebLoginCookie();
+            if (cookie.isEmpty()) {
+                // 最多等待 5 分钟
+                if (++m_webLoginPolls > 430) {
+                    m_webLoginTimer->stop();
+                    emit loginMessage(QStringLiteral("网页登录超时，请重试"), true);
+                }
+                return;
+            }
+            m_webLoginTimer->stop();
+            m_webLoginPolls = 0;
+            if (cookie == QStringLiteral("__cancel__"))
+                emit loginMessage(QStringLiteral("已取消登录"), true);
+            else if (!loginWithCookie(cookie))
+                emit loginMessage(QStringLiteral("登录失败：未获取到 SESSDATA"), true);
+        });
+    }
+    m_webLoginPolls = 0;
+    m_webLoginTimer->start();
+    emit loginMessage(QStringLiteral("请在打开的网页中登录 B站账号"), false);
+#else
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://passport.bilibili.com/login")));
+    emit loginMessage(QStringLiteral("请在浏览器中登录后，把 Cookie 粘贴回应用"), false);
+#endif
+}
+
 void BiliClient::pollQr()
 {
     if (m_qrKey.isEmpty())
@@ -733,7 +769,7 @@ bool BiliClient::loginWithCookie(const QString &raw)
     m_mixinKey.clear();
     m_wbiExpire = 0;
     emit loginChanged();
-    emit loginMessage(QStringLiteral("Cookie 登录成功"), false);
+    emit loginMessage(QStringLiteral("登录成功"), false);
     refreshLogin();
     return true;
 }
@@ -747,6 +783,10 @@ void BiliClient::logout()
     saveLogin();
     m_mixinKey.clear();
     m_wbiExpire = 0;
+#ifdef Q_OS_ANDROID
+    // 清除内置网页登录留下的 Cookie，避免下次自动登录旧账号
+    AndroidUtils::clearWebLoginCookies();
+#endif
     emit loginChanged();
     emit loginMessage(QStringLiteral("已退出登录"), false);
 }

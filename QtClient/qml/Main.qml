@@ -466,6 +466,10 @@ Window {
             toast(message);
         }
         function onLoginMessage(message, error) { root.toast(message); }
+        function onLoginChanged() {
+            if (BiliClient.loggedIn)
+                loginPopup.close();
+        }
         function onSharedText(text) { root.handleShared(text); }
         function onUpdateFound(version, url, notes, forced) {
             root.latestVersion = version;
@@ -2078,7 +2082,7 @@ Window {
 
             RowLayout {
                 Layout.fillWidth: true
-                visible: !BiliClient.loggedIn
+                visible: !BiliClient.loggedIn && !root.isAndroid
                 spacing: 16
 
                 Rectangle {
@@ -2140,6 +2144,43 @@ Window {
                             cursorShape: Qt.PointingHandCursor
                             onClicked: BiliClient.startQrLogin()
                         }
+                    }
+                }
+            }
+
+            // 手机端：应用内打开 B站网页登录
+            ColumnLayout {
+                Layout.fillWidth: true
+                visible: !BiliClient.loggedIn && root.isAndroid
+                spacing: 10
+
+                Text {
+                    Layout.fillWidth: true
+                    text: "使用 B站网页登录，登录完成后会自动返回应用"
+                    color: cSub
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: webLoginHover.hovered ? cAccentDeep : cAccent
+
+                    Text {
+                        anchors.centerIn: parent
+                        text: "打开 B站网页登录"
+                        color: "#ffffff"
+                        font.pixelSize: 13
+                        font.bold: true
+                    }
+
+                    HoverHandler { id: webLoginHover }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: BiliClient.startWebLogin()
                     }
                 }
             }

@@ -1,13 +1,24 @@
 package com.bilidownloader.qt;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
+import android.webkit.CookieManager;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -94,6 +105,155 @@ public class BiliActivity extends QtActivity {
             return pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
         } catch (Throwable t) {
             return false;
+        }
+    }
+
+    // ================= 网页登录（在应用内打开 B站登录页） =================
+    private static volatile String pendingLoginCookie = null;
+    private static volatile Dialog loginDialog = null;
+
+    /** 打开内置 WebView 加载 B站网页登录页，登录成功后回传 Cookie。 */
+    public static void startWebLogin() {
+        final Activity activity = sInstance;
+        if (activity == null)
+            return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                showLoginDialog(activity);
+            }
+        });
+    }
+
+    private static void showLoginDialog(final Activity activity) {
+        if (loginDialog != null && loginDialog.isShowing())
+            return;
+        pendingLoginCookie = null;
+
+        final Dialog dialog = new Dialog(activity,
+                android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+        final WebView web = new WebView(activity);
+        web.setBackgroundColor(Color.WHITE);
+
+        final float density = activity.getResources().getDisplayMetrics().density;
+        final int padH = (int) (16 * density);
+        final int padV = (int) (10 * density);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setPadding(padH, padV, padH, padV);
+
+        TextView title = new TextView(activity);
+        title.setText("B站登录");
+        title.setTextSize(16);
+        title.setTextColor(Color.rgb(27, 31, 39));
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView close = new TextView(activity);
+        close.setText("关闭");
+        close.setTextSize(14);
+        close.setTextColor(Color.rgb(251, 114, 153));
+        close.setPadding(padH, padV / 2, 0, padV / 2);
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        header.addView(close);
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(web, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        // 使用常见 Chrome 移动端 UA，避免登录页把 WebView 当成不支持的浏览器
+        settings.setUserAgentString(
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+                        + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+
+        final CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(web, true);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                String cookie = cm.getCookie("https://www.bilibili.com");
+                if (cookie == null || !cookie.contains("SESSDATA=")) {
+                    String passport = cm.getCookie("https://passport.bilibili.com");
+                    if (passport != null && passport.contains("SESSDATA="))
+                        cookie = passport;
+                }
+                if (cookie != null && cookie.contains("SESSDATA=")) {
+                    pendingLoginCookie = cookie;
+                    try {
+                        cm.flush();
+                    } catch (Throwable ignored) {
+                    }
+                    dialog.dismiss();
+                }
+            }
+        });
+
+        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface d) {
+                // 没有拿到 Cookie 就关闭：通知 Qt 端停止等待
+                if (pendingLoginCookie == null)
+                    pendingLoginCookie = "__cancel__";
+                loginDialog = null;
+                try {
+                    web.loadUrl("about:blank");
+                    web.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+
+        dialog.setContentView(root);
+        dialog.setCancelable(true);
+        dialog.show();
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
+            window.setBackgroundDrawableResource(android.R.color.white);
+        }
+        loginDialog = dialog;
+
+        web.loadUrl("https://passport.bilibili.com/login?gourl=https%3A%2F%2Fwww.bilibili.com");
+    }
+
+    /** 取走网页登录得到的 Cookie；空串表示暂无，"__cancel__" 表示用户关闭了登录页。 */
+    public static String takeLoginCookie() {
+        String cookie = pendingLoginCookie;
+        pendingLoginCookie = null;
+        return cookie == null ? "" : cookie;
+    }
+
+    /** 退出登录时清除 WebView 里的 B站 Cookie，避免下次自动登录旧账号。 */
+    public static void clearLoginCookies() {
+        try {
+            CookieManager cm = CookieManager.getInstance();
+            cm.removeAllCookies(null);
+            cm.flush();
+        } catch (Throwable ignored) {
         }
     }
 
