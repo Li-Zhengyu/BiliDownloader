@@ -8,10 +8,10 @@ import BiliDownloader 1.0
 Window {
     id: root
 
-    width: AppSettings.windowWidth > 0 ? AppSettings.windowWidth
-                                       : Math.min(1060, Screen.width * 0.92)
-    height: AppSettings.windowHeight > 0 ? AppSettings.windowHeight
-                                         : Math.min(780, Screen.height * 0.9)
+    width: isAndroid ? 360 : (AppSettings.windowWidth > 0 ? AppSettings.windowWidth
+                                                          : Math.min(1060, Screen.width * 0.92))
+    height: isAndroid ? 800 : (AppSettings.windowHeight > 0 ? AppSettings.windowHeight
+                                                            : Math.min(780, Screen.height * 0.9))
     minimumWidth: 400
     minimumHeight: 560
     visible: true
@@ -48,6 +48,7 @@ Window {
 
     readonly property bool wide: width >= 820
     readonly property bool compact: width < 560
+    readonly property bool isAndroid: Qt.platform.os === "android"
 
     property var info: null
     property bool pageGridView: false
@@ -153,6 +154,9 @@ Window {
                 pageList.positionViewAtIndex(idx, ListView.Center);
             if (pageGrid.count > idx)
                 pageGrid.positionViewAtIndex(idx, GridView.Center);
+            // 手机上解析成功后自动滚动到视频信息卡片
+            if (root.compact && infoCard.visible)
+                scroll.contentItem.contentY = Math.max(0, infoCard.y - 8);
         });
         var count = list.length;
         var kind = isSeries ? "合集" : "分P";
@@ -471,6 +475,7 @@ Window {
 
                 // ---------- 视频信息卡片 ----------
                 Rectangle {
+                    id: infoCard
                     Layout.fillWidth: true
                     visible: root.info !== null
                     Layout.preferredHeight: visible ? infoCol.implicitHeight + 36 : 0
