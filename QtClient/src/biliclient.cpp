@@ -903,19 +903,30 @@ void BiliClient::fetchSubtitles(const QString &bvid, qint64 cid, SubtitleCallbac
                 return;
             }
             const QJsonObject data = root.value(QStringLiteral("data")).toObject();
-            const QJsonArray subs = data.value(QStringLiteral("subtitle")).toObject()
-                                        .value(QStringLiteral("subtitles")).toArray();
+            const QJsonObject subObj = data.value(QStringLiteral("subtitle")).toObject();
+            QJsonArray subs = subObj.value(QStringLiteral("subtitles")).toArray();
+            // 部分接口把 AI 生成字幕单独放在 ai_subtitles
+            const QJsonArray aiSubs = subObj.value(QStringLiteral("ai_subtitles")).toArray();
+            for (const QJsonValue &v : aiSubs)
+                subs.append(v);
+            QStringList seen;
             QVariantList list;
             for (const QJsonValue &v : subs) {
                 const QJsonObject s = v.toObject();
                 QString u = s.value(QStringLiteral("subtitle_url")).toString();
                 if (u.startsWith(QStringLiteral("//")))
                     u.prepend(QStringLiteral("https:"));
-                if (u.isEmpty())
+                if (u.isEmpty() || seen.contains(u))
                     continue;
+                seen.append(u);
                 QVariantMap m;
-                m[QStringLiteral("lan")] = s.value(QStringLiteral("lan")).toString();
-                m[QStringLiteral("lanDoc")] = s.value(QStringLiteral("lan_doc")).toString();
+                const QString lan = s.value(QStringLiteral("lan")).toString();
+                const QString lanDoc = s.value(QStringLiteral("lan_doc")).toString();
+                m[QStringLiteral("lan")] = lan;
+                m[QStringLiteral("lanDoc")] = lanDoc.isEmpty()
+                        ? (lan.startsWith(QStringLiteral("ai-")) ? QStringLiteral("AI 字幕")
+                                                                 : lanDoc)
+                        : lanDoc;
                 m[QStringLiteral("url")] = u;
                 list.append(m);
             }

@@ -93,7 +93,8 @@ private:
         qint64 cid = 0;
         QString title;
         QString part;
-        int mode = 0; // 0 视频 1 音频 2 字幕 3 合集
+        int mode = 0; // 单个任务类型：0 视频 1 音频 2 字幕
+        bool pack = false; // 合集打包：输出统一放到合集名文件夹
         int state = Waiting;
         double progress = 0;
         qint64 bytes = 0;

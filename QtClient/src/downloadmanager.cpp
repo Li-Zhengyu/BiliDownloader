@@ -86,10 +86,15 @@ double bandwidthOf(const QVariantMap &m)
 
 QString DownloadManager::Task::displayTitle() const
 {
+    QString base = title.trimmed();
     const QString p = part.trimmed();
-    if (p.isEmpty() || p == title.trimmed())
-        return title.trimmed();
-    return title.trimmed() + QStringLiteral(" - ") + p;
+    if (!p.isEmpty() && p != base)
+        base += QStringLiteral(" - ") + p;
+    if (mode == 1)
+        base += QStringLiteral(" · 音频");
+    else if (mode == 2)
+        base += QStringLiteral(" · 字幕");
+    return base;
 }
 
 DownloadManager::DownloadManager(QObject *parent)
@@ -318,7 +323,7 @@ bool DownloadManager::isDownloaded(const QString &bvid, qint64 cid, const QStrin
 {
     const QString targetPart = part.trimmed();
     for (const Task &t : m_tasks) {
-        if (t.state != Done)
+        if (t.state != Done || t.mode == 2)
             continue;
         if (cid > 0 && t.cid == cid)
             return true;
@@ -421,28 +426,46 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
     if (pages.isEmpty())
         return;
 
+    // mode 为多选位掩码：1 视频 2 音频 4 字幕 8 合集打包
+    bool wantVideo = (mode & 1) != 0;
+    const bool wantAudio = (mode & 2) != 0;
+    const bool wantSub = (mode & 4) != 0;
+    const bool pack = (mode & 8) != 0;
+    if (!wantVideo && !wantAudio && !wantSub)
+        wantVideo = true;
+
+    QList<int> modes;
+    if (wantVideo)
+        modes.append(0);
+    if (wantAudio)
+        modes.append(1);
+    if (wantSub)
+        modes.append(2);
+
     const QString title = info.value(QStringLiteral("title")).toString();
     const QString infoBvid = info.value(QStringLiteral("bvid")).toString();
-    const int quality = AppSettings::instance()->quality();
     const bool many = pages.size() > 1;
 
     const int first = m_tasks.size();
-    beginInsertRows(QModelIndex(), first, first + pages.size() - 1);
+    const int addCount = pages.size() * modes.size();
+    beginInsertRows(QModelIndex(), first, first + addCount - 1);
     for (const QVariant &v : pages) {
         const QVariantMap p = v.toMap();
-        Task t;
-        t.id = QStringLiteral("%1-%2").arg(++m_sequence).arg(QDateTime::currentMSecsSinceEpoch() % 100000);
-        t.bvid = p.value(QStringLiteral("bvid")).toString();
-        if (t.bvid.isEmpty())
-            t.bvid = infoBvid;
-        t.cid = p.value(QStringLiteral("cid")).toLongLong();
-        t.title = title;
-        t.part = many ? p.value(QStringLiteral("part")).toString() : QString();
-        t.mode = mode;
-        t.state = Waiting;
-        t.step = QStringLiteral("等待中");
-        Q_UNUSED(quality);
-        m_tasks.append(t);
+        for (int tm : modes) {
+            Task t;
+            t.id = QStringLiteral("%1-%2").arg(++m_sequence).arg(QDateTime::currentMSecsSinceEpoch() % 100000);
+            t.bvid = p.value(QStringLiteral("bvid")).toString();
+            if (t.bvid.isEmpty())
+                t.bvid = infoBvid;
+            t.cid = p.value(QStringLiteral("cid")).toLongLong();
+            t.title = title;
+            t.part = many ? p.value(QStringLiteral("part")).toString() : QString();
+            t.mode = tm;
+            t.pack = pack;
+            t.state = Waiting;
+            t.step = QStringLiteral("等待中");
+            m_tasks.append(t);
+        }
     }
     endInsertRows();
     emit countsChanged();
@@ -627,20 +650,52 @@ void DownloadManager::handleSubtitles(const QString &id, bool ok, const QVariant
         return;
     }
 
+    auto isAiSub = [](const QVariantMap &m) {
+        const QString lan = m.value(QStringLiteral("lan")).toString();
+        const QString doc = m.value(QStringLiteral("lanDoc")).toString();
+        return lan.startsWith(QStringLiteral("ai-")) || doc.contains(QStringLiteral("自动生成"))
+               || doc.contains(QStringLiteral("AI"));
+    };
+    auto isZhCn = [](const QVariantMap &m) {
+        const QString lan = m.value(QStringLiteral("lan")).toString();
+        return lan == QStringLiteral("zh-Hans") || lan == QStringLiteral("zh-CN");
+    };
+
     QVariantMap chosen;
+    // 1. 人工简体中文
     for (const QVariant &v : list) {
         const QVariantMap m = v.toMap();
-        const QString lan = m.value(QStringLiteral("lan")).toString();
-        if (lan == QStringLiteral("zh-Hans") || lan == QStringLiteral("zh-CN")) {
+        if (isZhCn(m) && !isAiSub(m)) {
             chosen = m;
             break;
         }
     }
+    // 2. AI 生成简体中文
     if (chosen.isEmpty()) {
         for (const QVariant &v : list) {
             const QVariantMap m = v.toMap();
-            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("zh"))) {
+            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("ai-zh"))) {
                 chosen = m;
+                break;
+            }
+        }
+    }
+    // 3. 其他人工中文
+    if (chosen.isEmpty()) {
+        for (const QVariant &v : list) {
+            const QVariantMap m = v.toMap();
+            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("zh"))
+                && !isAiSub(m)) {
+                chosen = m;
+                break;
+            }
+        }
+    }
+    // 4. 任意 AI 字幕
+    if (chosen.isEmpty()) {
+        for (const QVariant &v : list) {
+            if (isAiSub(v.toMap())) {
+                chosen = v.toMap();
                 break;
             }
         }
@@ -904,18 +959,17 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
     const int row = rowOf(id);
     if (row < 0 || m_tasks.at(row).state != Running)
         return;
-    const QString tmpDir = m_tasks.at(row).tmpDir;
+    const Task &cur = m_tasks.at(row);
+    const QString tmpDir = cur.tmpDir;
+    // 合集打包：统一放到「合集标题」文件夹；否则每个任务单独文件夹
+    QString folderName = cur.pack ? sanitize(cur.title) : sanitize(cur.displayTitle());
+    if (folderName.isEmpty())
+        folderName = QStringLiteral("未命名");
 
 #ifdef Q_OS_ANDROID
     const QString name = QFileInfo(path).fileName();
-    // 每个任务单独建文件夹，便于查找
-    QString taskFolder;
-    if (const int r = rowOf(id); r >= 0)
-        taskFolder = sanitize(m_tasks.at(r).displayTitle());
-    if (taskFolder.isEmpty())
-        taskFolder = QStringLiteral("未命名");
     const QString published = AndroidUtils::publishToDownloads(
-        path, name, QStringLiteral("B站视频/") + taskFolder);
+        path, name, QStringLiteral("B站视频/") + folderName);
     if (!published.isEmpty()) {
         QFile::remove(path);
         if (!tmpDir.isEmpty())
@@ -931,9 +985,7 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
 
     // 桌面端：移动到 输出目录/任务名/ 下，便于查找
     QString finalPath = path;
-    QString folder = QStringLiteral("未命名");
-    if (const int r = rowOf(id); r >= 0)
-        folder = sanitize(m_tasks.at(r).displayTitle());
+    const QString folder = folderName;
     const QString destDir = AppSettings::instance()->outputDir() + QLatin1Char('/') + folder;
     if (QDir().mkpath(destDir)) {
         const QFileInfo fi(path);

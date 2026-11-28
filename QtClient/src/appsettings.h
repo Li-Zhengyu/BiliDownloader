@@ -32,6 +32,7 @@ public:
     int quality() const { return m_quality; }
     void setQuality(int q);
 
+    /// 下载内容多选位掩码：1 视频、2 音频、4 字幕、8 合集打包
     int mode() const { return m_mode; }
     void setMode(int m);
 
@@ -99,7 +100,7 @@ private:
 
     QString m_outputDir;
     int m_quality = 80;
-    int m_mode = 0;
+    int m_mode = 1; // 位掩码：1 视频 2 音频 4 字幕 8 合集打包
     int m_maxParallel = 3;
     int m_retryCount = 2;
     int m_themeMode = 1;

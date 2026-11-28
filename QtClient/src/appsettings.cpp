@@ -25,7 +25,17 @@ AppSettings::AppSettings(QObject *parent)
     QSettings s = settings();
     m_outputDir = s.value(QStringLiteral("outputDir"), defaultOutputDir()).toString();
     m_quality = s.value(QStringLiteral("quality"), 80).toInt();
-    m_mode = s.value(QStringLiteral("mode"), 0).toInt();
+    // 下载内容多选掩码；兼容旧版单选值
+    if (s.contains(QStringLiteral("downloadMask"))) {
+        m_mode = qBound(0, s.value(QStringLiteral("downloadMask")).toInt(), 15);
+    } else {
+        switch (s.value(QStringLiteral("mode"), 0).toInt()) {
+        case 1: m_mode = 2; break;        // 仅音频
+        case 2: m_mode = 4; break;        // 仅字幕
+        case 3: m_mode = 1 | 8; break;    // 合集打包
+        default: m_mode = 1; break;       // 视频
+        }
+    }
     m_maxParallel = qBound(1, s.value(QStringLiteral("maxParallel"), 3).toInt(), 4);
     m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
@@ -63,10 +73,11 @@ void AppSettings::setQuality(int q)
 
 void AppSettings::setMode(int m)
 {
+    m = qBound(0, m, 15);
     if (m == m_mode)
         return;
     m_mode = m;
-    settings().setValue(QStringLiteral("mode"), m);
+    settings().setValue(QStringLiteral("downloadMask"), m);
     emit modeChanged();
 }
 
