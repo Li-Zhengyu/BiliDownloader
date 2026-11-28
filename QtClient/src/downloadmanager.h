@@ -37,7 +37,8 @@ public:
         ErrorRole,
         OutputRole,
         ModeRole,
-        EtaRole
+        EtaRole,
+        GroupRole
     };
     enum State { Waiting = 0, Running = 1, Done = 2, Failed = 3, Canceled = 4, Paused = 5 };
 
@@ -72,6 +73,8 @@ public:
     /// 重试所有失败任务
     Q_INVOKABLE void retryFailed();
     Q_INVOKABLE QString localOutputDir() const;
+    /// 按视频标题分组的统计：{ 标题: { total, done, failed } }
+    Q_INVOKABLE QVariantMap groupStats() const;
 
 signals:
     void countsChanged();
@@ -116,6 +119,8 @@ private:
     void mergeFiles(const QString &id, const QString &vPath, const QString &aPath);
     void finishTask(const QString &id, const QString &path);
     void failTask(const QString &id, const QString &error);
+    /// 更新通知栏下载进度（Android）
+    void updateNotification();
     /// 判断错误是否值得自动重试（网络类）
     static bool isRetryableError(const QString &error);
     void setTaskState(const QString &id, int state, const QString &step);
@@ -131,4 +136,5 @@ private:
     QHash<QString, QNetworkReply *> m_replies;
     QHash<QString, QProcess *> m_processes;
     int m_sequence = 0;
+    qint64 m_lastNotifTick = 0;
 };
