@@ -79,6 +79,8 @@ private:
     void resolveShortLink(const QString &url, int depth);
     void fetchView(const QString &id);
     void fetchSeasonSeries(const QVariantMap &info, long long mid, long long seasonId);
+    /// 补全当前分P的可用字幕语言后发出 parsed
+    void finishParse(const QVariantMap &info);
 
     void ensureWbi(std::function<void()> cb);
     void requestDash(const QString &bvid, qint64 cid, int qn, bool audioOnly, PlayUrlCallback cb);

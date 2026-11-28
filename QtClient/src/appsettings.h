@@ -11,6 +11,8 @@ class AppSettings : public QObject
     Q_PROPERTY(QString displayOutputDir READ displayOutputDir NOTIFY outputDirChanged)
     Q_PROPERTY(int quality READ quality WRITE setQuality NOTIFY qualityChanged)
     Q_PROPERTY(int mode READ mode WRITE setMode NOTIFY modeChanged)
+    Q_PROPERTY(QString subtitleLang READ subtitleLang WRITE setSubtitleLang
+               NOTIFY subtitleLangChanged)
     Q_PROPERTY(int maxParallel READ maxParallel WRITE setMaxParallel NOTIFY maxParallelChanged)
     Q_PROPERTY(int retryCount READ retryCount WRITE setRetryCount NOTIFY retryCountChanged)
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
@@ -35,6 +37,10 @@ public:
     /// 下载内容多选位掩码：1 视频、2 音频、4 字幕、8 合集打包
     int mode() const { return m_mode; }
     void setMode(int m);
+
+    /// 上次选择的字幕语言（lan，如 zh-Hans / ai-en），解析新视频时若可用则沿用
+    QString subtitleLang() const { return m_subtitleLang; }
+    void setSubtitleLang(const QString &lan);
 
     int maxParallel() const { return m_maxParallel; }
     void setMaxParallel(int n);
@@ -87,6 +93,7 @@ signals:
     void outputDirChanged();
     void qualityChanged();
     void modeChanged();
+    void subtitleLangChanged();
     void maxParallelChanged();
     void retryCountChanged();
     void themeModeChanged();
@@ -101,6 +108,7 @@ private:
     QString m_outputDir;
     int m_quality = 80;
     int m_mode = 1; // 位掩码：1 视频 2 音频 4 字幕 8 合集打包
+    QString m_subtitleLang;
     int m_maxParallel = 3;
     int m_retryCount = 2;
     int m_themeMode = 1;

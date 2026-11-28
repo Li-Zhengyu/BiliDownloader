@@ -60,7 +60,8 @@ public:
     /// 失败任务数
     int failedCount() const;
 
-    Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode);
+    Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode,
+                             const QString &subtitleLang);
     Q_INVOKABLE void cancel(int row);
     Q_INVOKABLE void retry(int row);
     Q_INVOKABLE void pause(int row);
@@ -94,6 +95,7 @@ private:
         QString title;
         QString part;
         int mode = 0; // 单个任务类型：0 视频 1 音频 2 字幕
+        QString subtitleLang; // 字幕语言（lan），空则按默认优先级
         bool pack = false; // 合集打包：输出统一放到合集名文件夹
         int state = Waiting;
         double progress = 0;
@@ -121,6 +123,8 @@ private:
                       double lo, double hi, int attempt, std::function<void(bool, QString)> done);
     void mergeFiles(const QString &id, const QString &vPath, const QString &aPath);
     void finishTask(const QString &id, const QString &path);
+    /// 无字幕等可跳过的任务：直接标记完成但不产出文件
+    void skipTask(const QString &id, const QString &reason);
     void failTask(const QString &id, const QString &error);
     /// 更新通知栏下载进度（Android）
     void updateNotification();

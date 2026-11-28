@@ -61,6 +61,8 @@ Window {
     readonly property bool isAndroid: Qt.platform.os === "android"
 
     property var info: null
+    property var subtitleLangs: []
+    property string subtitleLang: ""
     property bool pageGridView: false
     property var groupStatsMap: ({})
     property var groupCollapsed: ({})
@@ -253,13 +255,40 @@ Window {
             toast("请至少选择一个分P");
             return;
         }
-        DownloadManager.enqueue(root.info, pages, AppSettings.mode);
+        DownloadManager.enqueue(root.info, pages, AppSettings.mode, root.subtitleLang);
         toast("已加入下载队列 · " + pages.length + " 个分P");
         taskPopup.open();
     }
 
+    function pickSubtitleLang(list) {
+        if (!list || list.length === 0)
+            return "";
+        var i;
+        var saved = AppSettings.subtitleLang || "";
+        for (i = 0; i < list.length; i++) {
+            if (list[i].lan === saved)
+                return saved;
+        }
+        for (i = 0; i < list.length; i++) {
+            if ((list[i].lan === "zh-Hans" || list[i].lan === "zh-CN") && !list[i].ai)
+                return list[i].lan;
+        }
+        for (i = 0; i < list.length; i++) {
+            if (list[i].lan === "ai-zh")
+                return "ai-zh";
+        }
+        for (i = 0; i < list.length; i++) {
+            if ((list[i].lan || "").indexOf("zh") === 0 && !list[i].ai)
+                return list[i].lan;
+        }
+        return list[0].lan || "";
+    }
+
     function applyInfo(data) {
         root.info = data;
+        // 字幕语言选项跟随当前视频（合集以当前这一集为准）
+        root.subtitleLangs = data.subtitleLangs || [];
+        root.subtitleLang = root.pickSubtitleLang(root.subtitleLangs);
         pageModel.clear();
         var isSeries = data.series && data.series.length > 0;
         var list = isSeries ? data.series : (data.pages || []);
@@ -423,7 +452,7 @@ Window {
         var p = pageModel.get(index);
         DownloadManager.enqueue(root.info,
                                 [{ bvid: p.bvid, cid: p.cid, part: p.part }],
-                                AppSettings.mode);
+                                AppSettings.mode, root.subtitleLang);
         previewPopup.close();
         root.toast("已加入下载队列 · " + p.part);
         taskPopup.open();
@@ -961,6 +990,66 @@ Window {
                                         }
                                     }
                                 }
+                            }
+                        }
+
+                        // 字幕语言（勾选字幕后显示，选项随视频变化）
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            visible: (AppSettings.mode & 4) !== 0
+
+                            Text {
+                                text: "字幕语言"
+                                color: cSub
+                                font.pixelSize: 12
+                            }
+
+                            Flow {
+                                Layout.fillWidth: true
+                                spacing: 8
+                                visible: root.subtitleLangs.length > 0
+
+                                Repeater {
+                                    model: root.subtitleLangs
+
+                                    delegate: Rectangle {
+                                        width: langLabel.implicitWidth + 26
+                                        height: root.compact ? 34 : 30
+                                        radius: 15
+                                        color: root.subtitleLang === modelData.lan ? cSelect : cInput
+                                        border.color: root.subtitleLang === modelData.lan
+                                                      ? cAccent : cBorder
+
+                                        Text {
+                                            id: langLabel
+                                            anchors.centerIn: parent
+                                            text: modelData.lanDoc || modelData.lan || "字幕"
+                                            color: root.subtitleLang === modelData.lan
+                                                   ? cAccent : cText
+                                            font.pixelSize: 12
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: {
+                                                root.subtitleLang = modelData.lan;
+                                                AppSettings.subtitleLang = modelData.lan;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: root.subtitleLangs.length === 0
+                                Layout.fillWidth: true
+                                text: root.info ? "当前视频没有可用字幕，勾选字幕时会自动跳过"
+                                                : "解析后会显示当前视频的可用字幕语言"
+                                color: cSub
+                                font.pixelSize: 11
+                                wrapMode: Text.WordWrap
                             }
                         }
 
@@ -1872,7 +1961,7 @@ Window {
                                 }
 
                                 Text {
-                                    visible: taskState === 2
+                                    visible: taskState === 2 && outputPath !== ""
                                     text: "播放"
                                     color: cAccent
                                     font.pixelSize: 11
