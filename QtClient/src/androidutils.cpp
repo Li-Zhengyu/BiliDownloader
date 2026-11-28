@@ -565,6 +565,15 @@ void AndroidUtils::clearWebLoginCookies()
         env->ExceptionClear();
 }
 
+void AndroidUtils::requestStoragePermission()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "requestStoragePermission", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 QString AndroidUtils::publishToDownloads(const QString &localFile, const QString &displayName,
                                          const QString &subDir)
 {

@@ -43,6 +43,9 @@ QString takeWebLoginCookie();
 /// 清除 WebView 中保存的 B站登录 Cookie
 void clearWebLoginCookies();
 
+/// 申请存储权限（Android 10 及以下写公共下载目录需要）
+void requestStoragePermission();
+
 /// 当前应用是否已允许忽略电池优化（后台保活）
 bool isBatteryOptimizationIgnored();
 
