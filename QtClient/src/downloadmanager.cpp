@@ -421,7 +421,8 @@ QVariantMap DownloadManager::pickStream(const QVariantList &list, bool audio)
     return best;
 }
 
-void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages, int mode)
+void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages, int mode,
+                              const QString &subtitleLang)
 {
     if (pages.isEmpty())
         return;
@@ -461,6 +462,7 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
             t.title = title;
             t.part = many ? p.value(QStringLiteral("part")).toString() : QString();
             t.mode = tm;
+            t.subtitleLang = subtitleLang;
             t.pack = pack;
             t.state = Waiting;
             t.step = QStringLiteral("等待中");
@@ -649,6 +651,11 @@ void DownloadManager::handleSubtitles(const QString &id, bool ok, const QVariant
         failTask(id, error);
         return;
     }
+    // 该分P没有任何字幕：跳过，不生成字幕文件
+    if (list.isEmpty()) {
+        skipTask(id, QStringLiteral("无可用字幕"));
+        return;
+    }
 
     auto isAiSub = [](const QVariantMap &m) {
         const QString lan = m.value(QStringLiteral("lan")).toString();
@@ -656,52 +663,51 @@ void DownloadManager::handleSubtitles(const QString &id, bool ok, const QVariant
         return lan.startsWith(QStringLiteral("ai-")) || doc.contains(QStringLiteral("自动生成"))
                || doc.contains(QStringLiteral("AI"));
     };
-    auto isZhCn = [](const QVariantMap &m) {
+    // 语言族：ai-en / en-US 都归为 en
+    auto familyOf = [](const QString &lan) {
+        QString code = lan;
+        if (code.startsWith(QStringLiteral("ai-")))
+            code = code.mid(3);
+        return code.section(QLatin1Char('-'), 0, 0);
+    };
+
+    // 用户选中的语言优先；其他分P没有时自动换成相近语言，再退回中文默认优先级
+    const QString want = m_tasks.at(row).subtitleLang;
+    auto scoreOf = [&](const QVariantMap &m) {
         const QString lan = m.value(QStringLiteral("lan")).toString();
-        return lan == QStringLiteral("zh-Hans") || lan == QStringLiteral("zh-CN");
+        const bool ai = isAiSub(m);
+        int score = 10;
+        if (lan == QStringLiteral("zh-Hans") || lan == QStringLiteral("zh-CN"))
+            score = ai ? 20 : 40;
+        else if (lan.startsWith(QStringLiteral("ai-zh")))
+            score = 35;
+        else if (lan.startsWith(QStringLiteral("zh")))
+            score = ai ? 20 : 30;
+        else if (ai)
+            score = 20;
+        else
+            score = 12;
+        if (!want.isEmpty()) {
+            if (lan == want) {
+                score = 100;
+            } else if (familyOf(lan) == familyOf(want)) {
+                const bool wantAi = want.startsWith(QStringLiteral("ai-"));
+                score = qMax(score, ai == wantAi ? 85 : 78);
+            }
+        }
+        return score;
     };
 
     QVariantMap chosen;
-    // 1. 人工简体中文
+    int bestScore = -1;
     for (const QVariant &v : list) {
         const QVariantMap m = v.toMap();
-        if (isZhCn(m) && !isAiSub(m)) {
+        const int score = scoreOf(m);
+        if (score > bestScore) {
+            bestScore = score;
             chosen = m;
-            break;
         }
     }
-    // 2. AI 生成简体中文
-    if (chosen.isEmpty()) {
-        for (const QVariant &v : list) {
-            const QVariantMap m = v.toMap();
-            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("ai-zh"))) {
-                chosen = m;
-                break;
-            }
-        }
-    }
-    // 3. 其他人工中文
-    if (chosen.isEmpty()) {
-        for (const QVariant &v : list) {
-            const QVariantMap m = v.toMap();
-            if (m.value(QStringLiteral("lan")).toString().startsWith(QStringLiteral("zh"))
-                && !isAiSub(m)) {
-                chosen = m;
-                break;
-            }
-        }
-    }
-    // 4. 任意 AI 字幕
-    if (chosen.isEmpty()) {
-        for (const QVariant &v : list) {
-            if (isAiSub(v.toMap())) {
-                chosen = v.toMap();
-                break;
-            }
-        }
-    }
-    if (chosen.isEmpty())
-        chosen = list.first().toMap();
 
     const Task t = m_tasks.at(row);
     const QString baseName = sanitize(t.displayTitle());
@@ -995,6 +1001,27 @@ void DownloadManager::publishAndFinish(const QString &id, const QString &path)
             finalPath = dest;
     }
     finishTask(id, finalPath);
+}
+
+void DownloadManager::skipTask(const QString &id, const QString &reason)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Task &t = m_tasks[row];
+    if (t.state != Running)
+        return;
+    if (!t.tmpDir.isEmpty())
+        QDir(t.tmpDir).removeRecursively();
+    t.tmpDir.clear();
+    t.workFile.clear();
+    t.state = Done;
+    t.progress = 1.0;
+    t.speedMBs = 0;
+    t.step = reason;
+    emit dataChanged(index(row), index(row));
+    emit countsChanged();
+    pump();
 }
 
 void DownloadManager::finishTask(const QString &id, const QString &path)

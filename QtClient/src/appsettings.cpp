@@ -36,6 +36,7 @@ AppSettings::AppSettings(QObject *parent)
         default: m_mode = 1; break;       // 视频
         }
     }
+    m_subtitleLang = s.value(QStringLiteral("subtitleLang")).toString();
     m_maxParallel = qBound(1, s.value(QStringLiteral("maxParallel"), 3).toInt(), 4);
     m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
@@ -79,6 +80,15 @@ void AppSettings::setMode(int m)
     m_mode = m;
     settings().setValue(QStringLiteral("downloadMask"), m);
     emit modeChanged();
+}
+
+void AppSettings::setSubtitleLang(const QString &lan)
+{
+    if (lan == m_subtitleLang)
+        return;
+    m_subtitleLang = lan;
+    settings().setValue(QStringLiteral("subtitleLang"), lan);
+    emit subtitleLangChanged();
 }
 
 void AppSettings::setMaxParallel(int n)

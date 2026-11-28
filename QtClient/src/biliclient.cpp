@@ -2,6 +2,7 @@
 
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -46,6 +47,46 @@ QString buvid3()
         return hex + QStringLiteral("infoc");
     }();
     return value;
+}
+
+/// 字幕语言代码（lan / ai-xx）转中文名，未收录时返回主语言代码
+QString languageName(const QString &lan)
+{
+    QString code = lan;
+    const bool ai = code.startsWith(QStringLiteral("ai-"));
+    if (ai)
+        code = code.mid(3);
+    QString name;
+    if (code == QStringLiteral("zh-Hans"))
+        name = QStringLiteral("中文（简体）");
+    else if (code == QStringLiteral("zh-Hant"))
+        name = QStringLiteral("中文（繁体）");
+    else {
+        const QString family = code.section(QLatin1Char('-'), 0, 0);
+        static const QHash<QString, QString> names = {
+            {QStringLiteral("zh"), QStringLiteral("中文")},
+            {QStringLiteral("en"), QStringLiteral("英文")},
+            {QStringLiteral("ja"), QStringLiteral("日文")},
+            {QStringLiteral("ko"), QStringLiteral("韩文")},
+            {QStringLiteral("fr"), QStringLiteral("法文")},
+            {QStringLiteral("de"), QStringLiteral("德文")},
+            {QStringLiteral("es"), QStringLiteral("西班牙文")},
+            {QStringLiteral("ru"), QStringLiteral("俄文")},
+            {QStringLiteral("pt"), QStringLiteral("葡萄牙文")},
+            {QStringLiteral("it"), QStringLiteral("意大利文")},
+            {QStringLiteral("ar"), QStringLiteral("阿拉伯文")},
+            {QStringLiteral("th"), QStringLiteral("泰文")},
+            {QStringLiteral("vi"), QStringLiteral("越南文")},
+            {QStringLiteral("id"), QStringLiteral("印尼文")},
+            {QStringLiteral("tr"), QStringLiteral("土耳其文")},
+            {QStringLiteral("hi"), QStringLiteral("印地文")},
+            {QStringLiteral("ms"), QStringLiteral("马来文")}
+        };
+        name = names.value(family);
+    }
+    if (name.isEmpty())
+        name = code;
+    return ai ? name + QStringLiteral("（自动生成）") : name;
 }
 
 QString extractVideoId(const QString &text)
@@ -403,8 +444,7 @@ void BiliClient::fetchView(const QString &id)
             return;
         }
 
-        setBusy(false);
-        emit parsed(info);
+        finishParse(info);
     });
 }
 
@@ -466,12 +506,52 @@ void BiliClient::fetchSeasonSeries(const QVariantMap &info, long long mid, long 
                 updated[QStringLiteral("series")] = *accum;
             delete accum;
 
-            setBusy(false);
-            emit parsed(updated);
+            finishParse(updated);
         });
     };
 
     (*loadPage)(1);
+}
+
+void BiliClient::finishParse(const QVariantMap &info)
+{
+    const QString bvid = info.value(QStringLiteral("bvid")).toString();
+    const qint64 cid = info.value(QStringLiteral("currentCid")).toLongLong();
+    if (bvid.isEmpty() || cid <= 0) {
+        setBusy(false);
+        emit parsed(info);
+        return;
+    }
+
+    // 附带当前这一P的可用字幕语言（合集以当前集为准），供下载前选择
+    const int gen = m_generation;
+    fetchSubtitles(bvid, cid, [this, gen, info](bool ok, const QVariantList &list, const QString &) {
+        if (gen != m_generation)
+            return;
+        QVariantList langs;
+        QStringList seen;
+        if (ok) {
+            for (const QVariant &v : list) {
+                const QVariantMap m = v.toMap();
+                const QString lan = m.value(QStringLiteral("lan")).toString();
+                if (lan.isEmpty() || seen.contains(lan))
+                    continue;
+                seen.append(lan);
+                const QString doc = m.value(QStringLiteral("lanDoc")).toString();
+                QVariantMap e;
+                e[QStringLiteral("lan")] = lan;
+                e[QStringLiteral("lanDoc")] = doc;
+                e[QStringLiteral("ai")] = lan.startsWith(QStringLiteral("ai-"))
+                        || doc.contains(QStringLiteral("自动生成"))
+                        || doc.contains(QStringLiteral("AI"));
+                langs.append(e);
+            }
+        }
+        QVariantMap out = info;
+        out[QStringLiteral("subtitleLangs")] = langs;
+        setBusy(false);
+        emit parsed(out);
+    });
 }
 
 // ============ 登录 ============
@@ -924,16 +1004,13 @@ void BiliClient::fetchSubtitles(const QString &bvid, qint64 cid, SubtitleCallbac
                 const QString lanDoc = s.value(QStringLiteral("lan_doc")).toString();
                 m[QStringLiteral("lan")] = lan;
                 m[QStringLiteral("lanDoc")] = lanDoc.isEmpty()
-                        ? (lan.startsWith(QStringLiteral("ai-")) ? QStringLiteral("AI 字幕")
-                                                                 : lanDoc)
+                        ? (lan.isEmpty() ? QStringLiteral("字幕") : languageName(lan))
                         : lanDoc;
                 m[QStringLiteral("url")] = u;
                 list.append(m);
             }
-            if (list.isEmpty())
-                cb(false, QVariantList(), QStringLiteral("该视频没有可用字幕"));
-            else
-                cb(true, list, QString());
+            // 没有字幕也视为成功返回空列表，由下载端决定跳过
+            cb(true, list, QString());
         });
     });
 }
