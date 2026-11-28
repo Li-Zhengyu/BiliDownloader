@@ -538,6 +538,29 @@ void AndroidUtils::openUrl(const QString &urlText)
         env->ExceptionClear();
 }
 
+void AndroidUtils::openBatterySettings()
+{
+    // 具体跳转逻辑放在 BiliActivity（Java）中，便于按 ROM 逐级回退
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "openBatterySettings", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+bool AndroidUtils::isBatteryOptimizationIgnored()
+{
+    QJniEnvironment env;
+    const bool ignored = QJniObject::callStaticMethod<jboolean>(
+        "com/bilidownloader/qt/BiliActivity",
+        "isIgnoringBatteryOptimizations", "()Z");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return ignored;
+}
+
 QString AndroidUtils::publishToDownloads(const QString &localFile, const QString &displayName,
                                          const QString &subDir)
 {

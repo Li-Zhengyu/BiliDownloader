@@ -2,6 +2,8 @@
 
 #include <QDesktopServices>
 #include <QDir>
+#include <QGuiApplication>
+#include <QClipboard>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
@@ -167,4 +169,26 @@ void AppSettings::openOutputDir() const
     QDir().mkpath(m_outputDir);
     QDesktopServices::openUrl(QUrl::fromLocalFile(m_outputDir));
 #endif
+}
+
+void AppSettings::openBatterySettings() const
+{
+#if defined(Q_OS_ANDROID)
+    AndroidUtils::openBatterySettings();
+#endif
+}
+
+bool AppSettings::isBatteryUnrestricted() const
+{
+#if defined(Q_OS_ANDROID)
+    return AndroidUtils::isBatteryOptimizationIgnored();
+#else
+    return true;
+#endif
+}
+
+QString AppSettings::clipboardText() const
+{
+    const QClipboard *board = QGuiApplication::clipboard();
+    return board ? board->text() : QString();
 }

@@ -31,4 +31,10 @@ bool playVideo(const QString &filePath);
 /// 用系统浏览器打开链接
 void openUrl(const QString &url);
 
+/// 打开系统电池优化设置（引导用户允许后台运行，避免被系统杀进程）
+void openBatterySettings();
+
+/// 当前应用是否已允许忽略电池优化（后台保活）
+bool isBatteryOptimizationIgnored();
+
 } // namespace AndroidUtils
