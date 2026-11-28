@@ -17,6 +17,8 @@ class AppSettings : public QObject
     Q_PROPERTY(bool guideDone READ guideDone WRITE setGuideDone NOTIFY guideDoneChanged)
     Q_PROPERTY(int windowWidth READ windowWidth NOTIFY windowSizeChanged)
     Q_PROPERTY(int windowHeight READ windowHeight NOTIFY windowSizeChanged)
+    Q_PROPERTY(QString lastSessionJson READ lastSessionJson WRITE setLastSessionJson
+               NOTIFY lastSessionJsonChanged)
 
 public:
     static AppSettings *instance();
@@ -52,6 +54,10 @@ public:
     int windowHeight() const { return m_windowHeight; }
     Q_INVOKABLE void saveWindowSize(int w, int h);
 
+    /// 上次解析的会话（输入、视频信息、勾选分P），用于进程被系统回收后恢复
+    QString lastSessionJson() const { return m_lastSessionJson; }
+    void setLastSessionJson(const QString &json);
+
     Q_INVOKABLE void openUrl(const QString &url) const;
 
     /// 默认保存目录（各平台不同）
@@ -68,6 +74,7 @@ signals:
     void themeModeChanged();
     void guideDoneChanged();
     void windowSizeChanged();
+    void lastSessionJsonChanged();
 
 private:
     explicit AppSettings(QObject *parent = nullptr);
@@ -81,4 +88,5 @@ private:
     bool m_guideDone = false;
     int m_windowWidth = 0;
     int m_windowHeight = 0;
+    QString m_lastSessionJson;
 };

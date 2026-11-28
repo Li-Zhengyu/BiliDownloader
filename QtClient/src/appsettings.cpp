@@ -30,6 +30,7 @@ AppSettings::AppSettings(QObject *parent)
     m_guideDone = s.value(QStringLiteral("guideDone"), false).toBool();
     m_windowWidth = s.value(QStringLiteral("windowWidth"), 0).toInt();
     m_windowHeight = s.value(QStringLiteral("windowHeight"), 0).toInt();
+    m_lastSessionJson = s.value(QStringLiteral("lastSession")).toString();
 }
 
 AppSettings *AppSettings::instance()
@@ -117,6 +118,16 @@ void AppSettings::saveWindowSize(int w, int h)
     s.setValue(QStringLiteral("windowWidth"), w);
     s.setValue(QStringLiteral("windowHeight"), h);
     emit windowSizeChanged();
+}
+
+void AppSettings::setLastSessionJson(const QString &json)
+{
+    if (json == m_lastSessionJson)
+        return;
+    m_lastSessionJson = json;
+    QSettings s = settings();
+    s.setValue(QStringLiteral("lastSession"), json);
+    emit lastSessionJsonChanged();
 }
 
 void AppSettings::openUrl(const QString &url) const{
