@@ -108,6 +108,34 @@ public class BiliActivity extends QtActivity {
         }
     }
 
+    /**
+     * Android 10 及以下写公共下载目录需要存储权限；
+     * 未授权时弹系统授权框（Android 11+ 走 MediaStore，无需申请）。
+     */
+    public static void requestStoragePermission() {
+        final Activity activity = sInstance;
+        if (activity == null)
+            return;
+        final int sdk = android.os.Build.VERSION.SDK_INT;
+        if (sdk < 23 || sdk >= 30)
+            return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    if (activity.checkSelfPermission(
+                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        return;
+                    activity.requestPermissions(new String[]{
+                            android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                            android.Manifest.permission.READ_EXTERNAL_STORAGE}, 1001);
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
+
     // ================= 网页登录（在应用内打开 B站登录页） =================
     private static volatile String pendingLoginCookie = null;
     private static volatile Dialog loginDialog = null;

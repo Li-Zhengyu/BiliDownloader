@@ -3450,6 +3450,7 @@ Window {
 
         Rectangle {
             id: tourHole
+            z: 1
             color: "transparent"
             border.color: cAccent
             border.width: 2
@@ -3458,13 +3459,15 @@ Window {
 
         Rectangle {
             id: tourCard
+            z: 2
             width: Math.min(root.width - 48, 340)
-            height: 170
+            height: tourCol.implicitHeight + 28
             radius: 14
             color: cCard
             border.color: cBorder
 
             ColumnLayout {
+                id: tourCol
                 anchors.fill: parent
                 anchors.margins: 14
                 spacing: 8
@@ -3487,8 +3490,6 @@ Window {
                     wrapMode: Text.Wrap
                     lineHeight: 1.35
                 }
-
-                Item { Layout.fillHeight: true }
 
                 RowLayout {
                     Layout.fillWidth: true

@@ -102,6 +102,10 @@ DownloadManager::DownloadManager(QObject *parent)
     , m_nam(new QNetworkAccessManager(this))
 {
     restoreHistory();
+#ifdef Q_OS_ANDROID
+    // Android 10 及以下写公共下载目录需要存储权限，首次启动时申请
+    AndroidUtils::requestStoragePermission();
+#endif
     // 任务数量变化时同步后台常驻服务
     connect(this, &DownloadManager::countsChanged, this, [this] { updateNotification(); });
     updateNotification();
@@ -426,6 +430,11 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
 {
     if (pages.isEmpty())
         return;
+
+#ifdef Q_OS_ANDROID
+    // 用户可能拒绝过权限，开始下载时再提醒一次（已授权则为空操作）
+    AndroidUtils::requestStoragePermission();
+#endif
 
     // mode 为多选位掩码：1 视频 2 音频 4 字幕 8 合集打包
     bool wantVideo = (mode & 1) != 0;
