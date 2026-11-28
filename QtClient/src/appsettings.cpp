@@ -192,3 +192,10 @@ QString AppSettings::clipboardText() const
     const QClipboard *board = QGuiApplication::clipboard();
     return board ? board->text() : QString();
 }
+
+void AppSettings::setAppVisible(bool visible) const
+{
+#if defined(Q_OS_ANDROID)
+    AndroidUtils::setAppVisible(visible);
+#endif
+}

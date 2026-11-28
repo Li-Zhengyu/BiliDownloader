@@ -23,6 +23,7 @@ Window {
             AppSettings.saveWindowSize(width, height);
     }
     onActiveChanged: {
+        AppSettings.setAppVisible(active);
         if (!active)
             root.saveSession();
         else {
@@ -277,6 +278,14 @@ Window {
         for (var i = 0; i < pageModel.count; i++)
             pageModel.setProperty(i, "checked", checked);
         root.saveSession();
+    }
+
+    // 宫格框选：把 from..to 区间（含两端）统一设为 value
+    function applyGridSelection(from, to, value) {
+        var a = Math.max(0, Math.min(from, to));
+        var b = Math.min(pageModel.count - 1, Math.max(from, to));
+        for (var i = a; i <= b; i++)
+            pageModel.setProperty(i, "checked", value);
     }
 
     Connections {
@@ -551,6 +560,11 @@ Window {
                                 height: 46
                                 radius: 10
                                 color: BiliClient.busy ? "#3a2a31" : (parseHover.hovered ? cAccentDeep : cAccent)
+                                scale: parseArea.pressed ? 0.96 : 1
+
+                                Behavior on scale {
+                                    NumberAnimation { duration: 90 }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -563,6 +577,7 @@ Window {
                                 HoverHandler { id: parseHover }
 
                                 MouseArea {
+                                    id: parseArea
                                     anchors.fill: parent
                                     enabled: !BiliClient.busy
                                     cursorShape: Qt.PointingHandCursor
@@ -587,10 +602,15 @@ Window {
                     Layout.fillWidth: true
                     visible: root.info !== null
                     Layout.preferredHeight: visible ? infoCol.implicitHeight + 36 : 0
+                    opacity: visible ? 1 : 0
                     color: cCard
                     radius: 14
                     border.color: cBorder
                     border.width: 1
+
+                    Behavior on opacity {
+                        NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                    }
 
                     ColumnLayout {
                         id: infoCol
@@ -790,6 +810,11 @@ Window {
                                 height: 44
                                 radius: 12
                                 color: downloadHover.hovered ? cAccentDeep : cAccent
+                                scale: downloadArea.pressed ? 0.96 : 1
+
+                                Behavior on scale {
+                                    NumberAnimation { duration: 90 }
+                                }
 
                                 Text {
                                     anchors.centerIn: parent
@@ -802,6 +827,7 @@ Window {
                                 HoverHandler { id: downloadHover }
 
                                 MouseArea {
+                                    id: downloadArea
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
                                     onClicked: root.startDownload()
@@ -1073,53 +1099,70 @@ Window {
                                     id: gridItemArea
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    preventStealing: false
+                                    preventStealing: selecting
                                     property real startX: 0
                                     property real startY: 0
                                     property bool selecting: false
                                     property bool moved: false
                                     property bool targetValue: true
+                                    property int anchorIndex: -1
                                     property int lastIndex: -1
+
+                                    function indexAtPoint(px, py) {
+                                        var pt = mapToItem(pageGrid, px, py);
+                                        var idx = pageGrid.indexAt(pt.x, pt.y);
+                                        if (idx < 0) {
+                                            var col = Math.floor(pt.x / pageGrid.cellWidth);
+                                            var row = Math.floor(pt.y / pageGrid.cellHeight);
+                                            col = Math.max(0, Math.min(2, col));
+                                            row = Math.max(0, row);
+                                            idx = row * 3 + col;
+                                        }
+                                        return Math.max(0, Math.min(pageModel.count - 1, idx));
+                                    }
 
                                     onPressed: {
                                         startX = mouse.x;
                                         startY = mouse.y;
                                         selecting = false;
                                         moved = false;
+                                        anchorIndex = index;
                                         lastIndex = index;
                                     }
                                     onPositionChanged: {
-                                        var dx = Math.abs(mouse.x - startX);
-                                        var dy = Math.abs(mouse.y - startY);
-                                        if (dx > 10 || dy > 10)
+                                        var dx = mouse.x - startX;
+                                        var dy = mouse.y - startY;
+                                        var adx = Math.abs(dx);
+                                        var ady = Math.abs(dy);
+                                        if (adx > 8 || ady > 8)
                                             moved = true;
-                                        if (selecting) {
-                                            var pt = mapToItem(pageGrid, mouse.x, mouse.y);
-                                            var idx = pageGrid.indexAt(pt.x, pt.y);
-                                            if (idx >= 0 && idx !== lastIndex) {
-                                                lastIndex = idx;
-                                                pageModel.setProperty(idx, "checked", targetValue);
+                                        if (!selecting) {
+                                            // 横向轻扫即进入多选（放宽判定），进入后锁定网格滚动，可继续上下框选
+                                            if (adx > 8 && adx >= ady * 0.7) {
+                                                selecting = true;
+                                                pageGrid.interactive = false;
+                                                targetValue = !checked;
+                                                root.applyGridSelection(anchorIndex, anchorIndex,
+                                                                        targetValue);
                                             }
                                             return;
                                         }
-                                        if (!moved)
-                                            return;
-                                        // 仅横向滑动进入多选，纵向滑动交给网格滚动
-                                        if (dx > 14 && dx >= dy) {
-                                            selecting = true;
-                                            targetValue = !checked;
-                                            pageModel.setProperty(index, "checked", targetValue);
-                                            lastIndex = index;
+                                        var idx = indexAtPoint(mouse.x, mouse.y);
+                                        if (idx !== lastIndex) {
+                                            lastIndex = idx;
+                                            root.applyGridSelection(anchorIndex, idx, targetValue);
                                         }
                                     }
                                     onReleased: {
                                         if (!moved)
                                             pageModel.setProperty(index, "checked", !checked);
                                         selecting = false;
+                                        pageGrid.interactive = true;
                                         root.saveSession();
                                     }
                                     onCanceled: {
                                         selecting = false;
+                                        pageGrid.interactive = true;
                                         moved = true;
                                     }
                                 }
@@ -2473,6 +2516,7 @@ Window {
         BiliClient.startShareWatch();
         root.refreshGroupStats();
         root.refreshBatteryState();
+        AppSettings.setAppVisible(root.active);
         if (root.isAndroid && !root.batteryOk && AppSettings.guideDone) {
             Qt.callLater(function () {
                 root.toast("建议在「设置 → 后台保活」中允许后台高耗电，避免返回时被重启");

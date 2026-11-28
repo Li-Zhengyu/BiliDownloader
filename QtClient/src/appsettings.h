@@ -74,6 +74,9 @@ public:
     /// 系统剪贴板文本（用于识别复制来的 B 站链接）
     Q_INVOKABLE QString clipboardText() const;
 
+    /// 通知后台服务应用是否在前台（Android 后台保活用）
+    Q_INVOKABLE void setAppVisible(bool visible) const;
+
 signals:
     void outputDirChanged();
     void qualityChanged();
