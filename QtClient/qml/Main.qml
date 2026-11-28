@@ -2054,7 +2054,8 @@ Window {
             Text {
                 Layout.fillWidth: true
                 visible: BiliClient.loggedIn
-                text: "已登录：" + BiliClient.userName
+                text: BiliClient.userName === "已登录" ? "已登录"
+                                                        : "已登录：" + BiliClient.userName
                 color: cText
                 font.pixelSize: 13
                 wrapMode: Text.Wrap

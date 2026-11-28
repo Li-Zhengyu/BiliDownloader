@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QVariantList>
@@ -30,7 +31,13 @@ public:
 
     bool busy() const { return m_busy; }
     bool loggedIn() const { return !m_sessdata.isEmpty(); }
-    QString userName() const { return m_userName.isEmpty() ? QStringLiteral("未登录") : m_userName; }
+    QString userName() const
+    {
+        if (m_sessdata.isEmpty())
+            return QStringLiteral("未登录");
+        // 已拿到凭据但账号信息还没回来时，不要显示成“未登录”
+        return m_userName.isEmpty() ? QStringLiteral("已登录") : m_userName;
+    }
     bool qrWaiting() const { return m_qrTimer != nullptr; }
     QString qrImageUrl() const { return m_qrImage; }
     QString qrStatusText() const { return m_qrStatus; }
@@ -101,9 +108,14 @@ private:
     QString m_biliJct;
     QString m_dedeUserId;
     QString m_userName;
+    /// 登录后获取账号信息失败的重试次数（避免刚登录时网络抖动导致显示未登录）
+    int m_loginRetries = 0;
 
     QString m_mixinKey;
     qint64 m_wbiExpire = 0;
+    /// 字幕列表缓存：同一分P短时间内重复请求接口会返回空，下载时复用解析结果
+    QHash<QString, QVariantList> m_subtitleCache;
+    QHash<QString, qint64> m_subtitleCacheTime;
     int m_requestedPage = 1;
 
     QTimer *m_qrTimer = nullptr;
