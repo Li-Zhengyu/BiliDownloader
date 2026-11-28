@@ -23,6 +23,7 @@ class DownloadManager : public QAbstractListModel
     Q_PROPERTY(int pausedCount READ pausedCount NOTIFY countsChanged)
     Q_PROPERTY(int endedCount READ endedCount NOTIFY countsChanged)
     Q_PROPERTY(int taskCount READ taskCount NOTIFY countsChanged)
+    Q_PROPERTY(int failedCount READ failedCount NOTIFY countsChanged)
 
 public:
     enum Roles {
@@ -35,7 +36,8 @@ public:
         StepRole,
         ErrorRole,
         OutputRole,
-        ModeRole
+        ModeRole,
+        EtaRole
     };
     enum State { Waiting = 0, Running = 1, Done = 2, Failed = 3, Canceled = 4, Paused = 5 };
 
@@ -54,6 +56,8 @@ public:
     int endedCount() const;
     /// 任务总数（QAbstractListModel 本身没有 count 属性，供 QML 使用）
     int taskCount() const { return m_tasks.size(); }
+    /// 失败任务数
+    int failedCount() const;
 
     Q_INVOKABLE void enqueue(const QVariantMap &info, const QVariantList &pages, int mode);
     Q_INVOKABLE void cancel(int row);
@@ -65,6 +69,8 @@ public:
     Q_INVOKABLE void removeTask(int row);
     Q_INVOKABLE void playTask(int row);
     Q_INVOKABLE void clearFinished();
+    /// 重试所有失败任务
+    Q_INVOKABLE void retryFailed();
     Q_INVOKABLE QString localOutputDir() const;
 
 signals:
@@ -95,6 +101,7 @@ private:
         QString output;
         QString tmpDir;
         QString workFile; // 单文件任务的目标文件，暂停后复用同一路径续传
+        int retries = 0;  // 已自动重试次数
         QString displayTitle() const;
     };
 
@@ -109,6 +116,8 @@ private:
     void mergeFiles(const QString &id, const QString &vPath, const QString &aPath);
     void finishTask(const QString &id, const QString &path);
     void failTask(const QString &id, const QString &error);
+    /// 判断错误是否值得自动重试（网络类）
+    static bool isRetryableError(const QString &error);
     void setTaskState(const QString &id, int state, const QString &step);
     void setProgress(const QString &id, double lo, double hi, qint64 bytes, qint64 total);
     void publishAndFinish(const QString &id, const QString &path);
