@@ -711,6 +711,7 @@ void BiliClient::pollQr()
             m_qrStatus = QStringLiteral("登录成功");
             m_mixinKey.clear();
             m_wbiExpire = 0;
+            m_loginRetries = 0;
             stopQrLogin();
             emit loginChanged();
             emit loginMessage(QStringLiteral("登录成功"), false);
@@ -768,6 +769,7 @@ bool BiliClient::loginWithCookie(const QString &raw)
     saveLogin();
     m_mixinKey.clear();
     m_wbiExpire = 0;
+    m_loginRetries = 0;
     emit loginChanged();
     emit loginMessage(QStringLiteral("登录成功"), false);
     refreshLogin();
@@ -780,6 +782,7 @@ void BiliClient::logout()
     m_biliJct.clear();
     m_dedeUserId.clear();
     m_userName.clear();
+    m_loginRetries = 0;
     saveLogin();
     m_mixinKey.clear();
     m_wbiExpire = 0;
@@ -821,12 +824,17 @@ void BiliClient::refreshLogin()
         }
 
         if (data.value(QStringLiteral("isLogin")).toBool()) {
+            m_loginRetries = 0;
             const QString name = data.value(QStringLiteral("uname")).toString();
             if (!name.isEmpty() && name != m_userName) {
                 m_userName = name;
                 saveLogin();
                 emit loginChanged();
             }
+        } else if (!m_sessdata.isEmpty() && m_loginRetries < 2) {
+            // 刚登录时凭据可能还没在服务端生效，稍后重试，避免界面显示未登录
+            ++m_loginRetries;
+            QTimer::singleShot(1500, this, &BiliClient::refreshLogin);
         } else if (!m_sessdata.isEmpty()) {
             m_userName.clear();
             emit loginChanged();
@@ -1007,11 +1015,20 @@ void BiliClient::requestDurl(const QString &bvid, qint64 cid, int qn, PlayUrlCal
 
 void BiliClient::fetchSubtitles(const QString &bvid, qint64 cid, SubtitleCallback cb)
 {
-    ensureWbi([this, bvid, cid, cb] {
+    // 同一分P短时间内再次请求，接口会返回空字幕；复用解析时拿到的结果
+    const QString cacheKey = bvid + QLatin1Char('|') + QString::number(cid);
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    const auto cached = m_subtitleCache.constFind(cacheKey);
+    if (cached != m_subtitleCache.constEnd() && !cached->isEmpty()
+        && now - m_subtitleCacheTime.value(cacheKey) < 900) {
+        cb(true, *cached, QString());
+        return;
+    }
+    ensureWbi([this, bvid, cid, cb, cacheKey] {
         const QString url = signUrl(QStringLiteral("https://api.bilibili.com/x/player/wbi/v2?bvid=%1&cid=%2")
                                         .arg(bvid).arg(cid));
         QNetworkReply *reply = m_nam->get(makeRequest(QUrl(url), buvid3()));
-        connect(reply, &QNetworkReply::finished, this, [reply, cb] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, cb, cacheKey] {
             reply->deleteLater();
             if (reply->error() != QNetworkReply::NoError) {
                 cb(false, QVariantList(), QStringLiteral("获取字幕失败：%1").arg(reply->errorString()));
@@ -1050,6 +1067,10 @@ void BiliClient::fetchSubtitles(const QString &bvid, qint64 cid, SubtitleCallbac
                 list.append(m);
             }
             // 没有字幕也视为成功返回空列表，由下载端决定跳过
+            if (!list.isEmpty()) {
+                m_subtitleCache[cacheKey] = list;
+                m_subtitleCacheTime[cacheKey] = QDateTime::currentSecsSinceEpoch();
+            }
             cb(true, list, QString());
         });
     });
