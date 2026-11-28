@@ -138,26 +138,38 @@ BiliClient::BiliClient(QObject *parent)
 {
     loadLogin();
 #ifdef Q_OS_ANDROID
-    // 轮询自定义 Activity 缓存的分享文本（约 1 秒一次，开销极小）
-    auto timer = new QTimer(this);
-    timer->setInterval(800);
-    connect(timer, &QTimer::timeout, this, &BiliClient::checkShareText);
-    timer->start();
+    // 分享监听在 QML 就绪后由 startShareWatch() 启动，避免信号早于界面丢失
+    m_shareTimer = new QTimer(this);
+    m_shareTimer->setInterval(800);
+    connect(m_shareTimer, &QTimer::timeout, this, &BiliClient::checkShareText);
+#endif
+}
+
+void BiliClient::startShareWatch()
+{
+#ifdef Q_OS_ANDROID
+    if (m_shareTimer && !m_shareTimer->isActive())
+        m_shareTimer->start();
 #endif
 }
 
 void BiliClient::checkShareText()
+{
+    const QString value = consumeShareText();
+    if (!value.isEmpty())
+        emit sharedText(value);
+}
+
+QString BiliClient::consumeShareText()
 {
 #ifdef Q_OS_ANDROID
     QJniObject text = QJniObject::callStaticObjectMethod(
         "com/bilidownloader/qt/BiliActivity",
         "takeSharedText",
         "()Ljava/lang/String;");
-    if (text.isValid()) {
-        const QString value = text.toString().trimmed();
-        if (!value.isEmpty())
-            emit sharedText(value);
-    }
+    return text.isValid() ? text.toString().trimmed() : QString();
+#else
+    return {};
 #endif
 }
 

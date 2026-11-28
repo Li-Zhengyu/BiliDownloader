@@ -7,18 +7,20 @@ import android.os.Bundle;
 import org.qtproject.qt.android.bindings.QtActivity;
 
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileWriter;
 import java.text.SimpleDateFormat;
 import java.util.Date;
-import java.util.Set;
 
 /**
  * 自定义 Activity：捕获其他 App 通过「分享」传入的文本/链接。
- * C++ 侧通过静态方法 takeSharedText() 轮询获取。
+ * 文本同时写入外部目录文件，避免 Activity 重建 / 进程重启导致丢失。
  */
 public class BiliActivity extends QtActivity {
+    private static final String BASE_DIR = "/sdcard/Android/data/com.bilidownloader.qt/files";
+    private static final String PREFS_FILE = BASE_DIR + "/share_pending.txt";
+
     private static volatile String pendingSharedText = null;
-    private static final String TAG = "BiliShare";
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -59,21 +61,18 @@ public class BiliActivity extends QtActivity {
                 continue;
             if (looksLikeVideo(text))
                 return text;
-            if (fallback == null && text.length() < 300 && lowerContainsHttp(text))
+            if (fallback == null && text.length() < 300
+                    && text.toLowerCase().contains("http"))
                 fallback = text;
         }
         return fallback;
     }
 
-    private boolean lowerContainsHttp(String s) {
-        return s.toLowerCase().contains("http");
-    }
-
     private void capture(Intent intent) {
-        log("capture action=" + (intent == null ? "null" : intent.getAction()));
         if (intent == null)
             return;
         String action = intent.getAction();
+        log("capture action=" + action);
         if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_VIEW.equals(action))
             return;
 
@@ -81,7 +80,6 @@ public class BiliActivity extends QtActivity {
         CharSequence cs = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
         if (cs != null && cs.length() > 0)
             text = cs.toString();
-        log("extraText=" + text);
 
         if (text == null || text.isEmpty()) {
             ClipData clip = intent.getClipData();
@@ -92,7 +90,6 @@ public class BiliActivity extends QtActivity {
                 else if (item.getUri() != null)
                     text = item.getUri().toString();
             }
-            log("clipText=" + text);
         }
         if (text == null || text.isEmpty()) {
             CharSequence subject = intent.getCharSequenceExtra(Intent.EXTRA_SUBJECT);
@@ -111,13 +108,53 @@ public class BiliActivity extends QtActivity {
 
         if (text != null && !text.isEmpty()) {
             pendingSharedText = text;
+            writePending(text);
             log("pending=" + text);
         }
     }
 
+    private static void writePending(String text) {
+        try {
+            File dir = new File(BASE_DIR);
+            if (!dir.exists())
+                dir.mkdirs();
+            FileWriter w = new FileWriter(PREFS_FILE, false);
+            w.write(text);
+            w.close();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 取出并清空待处理的分享文本（内存 → 文件兜底），没有则返回 null。 */
+    public static String takeSharedText() {
+        String staticText = pendingSharedText;
+        pendingSharedText = null;
+
+        // 文件始终读取并删除，避免同一内容被重复触发
+        String fileText = null;
+        try {
+            File f = new File(PREFS_FILE);
+            if (f.exists() && f.length() > 0) {
+                byte[] buf = new byte[(int) Math.min(f.length(), 8192)];
+                FileInputStream in = new FileInputStream(f);
+                int n = in.read(buf);
+                in.close();
+                f.delete();
+                if (n > 0)
+                    fileText = new String(buf, 0, n, "UTF-8").trim();
+            }
+        } catch (Throwable ignored) {
+        }
+
+        String text = (staticText != null && !staticText.isEmpty()) ? staticText : fileText;
+        if (text != null && !text.isEmpty())
+            log("take -> " + text);
+        return (text == null || text.isEmpty()) ? null : text;
+    }
+
     private static void log(String message) {
         try {
-            File dir = new File("/sdcard/Android/data/com.bilidownloader.qt/files");
+            File dir = new File(BASE_DIR);
             if (!dir.exists())
                 dir.mkdirs();
             File f = new File(dir, "share_debug.log");
@@ -129,12 +166,5 @@ public class BiliActivity extends QtActivity {
             w.close();
         } catch (Throwable ignored) {
         }
-    }
-
-    /** 取出并清空待处理的分享文本，没有则返回 null。 */
-    public static String takeSharedText() {
-        String text = pendingSharedText;
-        pendingSharedText = null;
-        return text;
     }
 }
