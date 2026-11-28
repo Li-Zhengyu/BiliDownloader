@@ -602,7 +602,7 @@ Window {
                     }
                     Text {
                         visible: !root.compact
-                        text: "Qt 重构版 2.0.0"
+                        text: "Qt 重构版 2.0.1"
                         color: cSub
                         font.pixelSize: 11
                     }
@@ -2826,7 +2826,7 @@ Window {
 
             Text {
                 Layout.fillWidth: true
-                text: "版本 2.0.0 · Qt 重构版"
+                text: "版本 2.0.1 · Qt 重构版"
                 color: cSub
                 font.pixelSize: 10
             }

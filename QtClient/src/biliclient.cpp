@@ -279,7 +279,7 @@ void BiliClient::checkUpdate()
         }
         const bool forced = body.contains(QStringLiteral("[force]"))
                             || body.contains(QStringLiteral("[强制]"));
-        // 仅当远端版本高于当前 2.0.0 时提示
+        // 仅当远端版本高于当前 2.0.1 时提示
         auto parts = [](QString v) {
             v.remove(QLatin1Char('v'), Qt::CaseInsensitive).remove(QLatin1Char('V'));
             QList<int> out;
@@ -290,7 +290,7 @@ void BiliClient::checkUpdate()
             return out;
         };
         const QList<int> remote = parts(tag);
-        const QList<int> current = parts(QStringLiteral("2.0.0"));
+        const QList<int> current = parts(QStringLiteral("2.0.1"));
         if (remote <= current) {
             emit updateNone();
             return;
