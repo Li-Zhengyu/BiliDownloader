@@ -64,9 +64,78 @@ Window {
     property bool pageGridView: false
     property var groupStatsMap: ({})
     property var groupCollapsed: ({})
+    property int tourStep: -1
+    readonly property var tourSteps: [
+        { target: "parseCard", title: "粘贴即解析", desc: "把视频链接、BV 号或 App 分享文本粘贴到这里，点击右侧「解析」。" },
+        { target: "parseButton", title: "一键解析", desc: "解析后会自动勾选当前分P；合集可以多选后一起下载。" },
+        { target: "tutorialButton", title: "隐藏技巧都在教程里", desc: "长按分P预览、宫格滑动多选、搜索定位等都在这里。" },
+        { target: "taskButton", title: "任务与通知", desc: "任务支持暂停、重试、播放；后台下载时通知栏会显示进度。" }
+    ]
+
+    onTourStepChanged: {
+        if (tourStep >= 0)
+            Qt.callLater(root.layoutTour);
+    }
+    onWidthChanged: {
+        if (tourStep >= 0)
+            Qt.callLater(root.layoutTour);
+    }
+    onHeightChanged: {
+        if (tourStep >= 0)
+            Qt.callLater(root.layoutTour);
+    }
 
     function refreshGroupStats() {
         groupStatsMap = DownloadManager.groupStats();
+    }
+
+    function tourTargetItem(name) {
+        switch (name) {
+        case "parseCard": return parseCard;
+        case "parseButton": return parseButton;
+        case "tutorialButton": return tutorialButton;
+        case "taskButton": return taskButton;
+        }
+        return null;
+    }
+
+    function startTour() {
+        root.tourStep = 0;
+        Qt.callLater(root.layoutTour);
+    }
+
+    function nextTourStep() {
+        if (root.tourStep + 1 >= root.tourSteps.length) {
+            root.finishTour();
+            return;
+        }
+        root.tourStep++;
+        Qt.callLater(root.layoutTour);
+    }
+
+    function finishTour() {
+        root.tourStep = -1;
+        AppSettings.tourDone = true;
+    }
+
+    function layoutTour() {
+        if (root.tourStep < 0 || root.tourStep >= root.tourSteps.length)
+            return;
+        var item = root.tourTargetItem(root.tourSteps[root.tourStep].target);
+        if (!item)
+            return;
+        var pt = item.mapToItem(tourOverlay, 0, 0);
+        tourHole.x = pt.x - 6;
+        tourHole.y = pt.y - 6;
+        tourHole.width = item.width + 12;
+        tourHole.height = item.height + 12;
+        var cardH = tourCard.height;
+        var below = pt.y + item.height + 14;
+        var y = (below + cardH <= root.height - 16) ? below
+                                                    : Math.max(16, pt.y - cardH - 14);
+        tourCard.x = Math.min(Math.max(16, pt.x),
+                              Math.max(16, root.width - tourCard.width - 16));
+        tourCard.y = y;
     }
 
     function toggleGroup(name) {
@@ -345,6 +414,29 @@ Window {
         previewPopup.close();
     }
 
+    // 应用内查看封面大图
+    function openCoverViewer(url) {
+        coverViewerImage.source = url || "";
+        coverViewer.open();
+    }
+
+    function closeCoverViewer() {
+        coverViewer.close();
+    }
+
+    // 只下载预览中的这一P
+    function downloadPage(index) {
+        if (!root.info || index < 0 || index >= pageModel.count)
+            return;
+        var p = pageModel.get(index);
+        DownloadManager.enqueue(root.info,
+                                [{ bvid: p.bvid, cid: p.cid, part: p.part }],
+                                AppSettings.mode);
+        previewPopup.close();
+        root.toast("已加入下载队列 · " + p.part);
+        taskPopup.open();
+    }
+
     Connections {
         target: BiliClient
         function onParsed(data) { root.applyInfo(data); }
@@ -516,6 +608,7 @@ Window {
                 }
 
                 Rectangle {
+                    id: tutorialButton
                     width: compact ? 50 : 76
                     height: compact ? 28 : 30
                     radius: height / 2
@@ -535,6 +628,7 @@ Window {
                 }
 
                 Rectangle {
+                    id: taskButton
                     width: compact ? 58 : 76
                     height: compact ? 28 : 30
                     radius: height / 2
@@ -573,6 +667,7 @@ Window {
 
                 // ---------- 解析卡片 ----------
                 Rectangle {
+                    id: parseCard
                     Layout.fillWidth: true
                     Layout.preferredHeight: parseCol.implicitHeight + 36
                     color: cCard
@@ -616,6 +711,7 @@ Window {
                             }
 
                             Rectangle {
+                                id: parseButton
                                 width: 96
                                 height: 46
                                 radius: 10
@@ -1040,6 +1136,7 @@ Window {
                             clip: true
                             model: pageModel
                             spacing: 6
+                            cacheBuffer: 600
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -1128,6 +1225,7 @@ Window {
                             cellHeight: 96
                             clip: true
                             model: pageModel
+                            cacheBuffer: 600
                             boundsBehavior: Flickable.StopAtBounds
                             ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
@@ -1157,6 +1255,7 @@ Window {
                                         fillMode: Image.PreserveAspectCrop
                                         asynchronous: true
                                         cache: true
+                                        sourceSize.width: 360
                                     }
 
                                     Rectangle {
@@ -2028,7 +2127,7 @@ Window {
 
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 150
+                Layout.preferredHeight: 170
                 radius: 10
                 color: cInput
                 clip: true
@@ -2039,6 +2138,35 @@ Window {
                             ? pageModel.get(previewPopup.pageIndex).cover : ""
                     fillMode: Image.PreserveAspectCrop
                     asynchronous: true
+                    sourceSize.width: 720
+                }
+
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: {
+                        if (previewPopup.pageIndex < pageModel.count)
+                            root.openCoverViewer(pageModel.get(previewPopup.pageIndex).cover);
+                    }
+                }
+
+                Rectangle {
+                    anchors.right: parent.right
+                    anchors.bottom: parent.bottom
+                    anchors.margins: 6
+                    visible: previewPopup.pageIndex < pageModel.count
+                             && pageModel.get(previewPopup.pageIndex).downloaded
+                    width: dlPreview.implicitWidth + 10
+                    height: 18
+                    radius: 5
+                    color: "#cc2e7d5b"
+                    Text {
+                        id: dlPreview
+                        anchors.centerIn: parent
+                        text: "已下载"
+                        color: "#ffffff"
+                        font.pixelSize: 10
+                    }
                 }
             }
 
@@ -2048,7 +2176,7 @@ Window {
                       + (previewPopup.pageIndex < pageModel.count
                          ? pageModel.get(previewPopup.pageIndex).part : "")
                 color: cText
-                font.pixelSize: 14
+                font.pixelSize: 15
                 font.bold: true
                 wrapMode: Text.Wrap
                 maximumLineCount: 2
@@ -2066,6 +2194,15 @@ Window {
                 elide: Text.ElideRight
             }
 
+            Text {
+                Layout.fillWidth: true
+                text: (root.info && root.info.owner ? "UP主：" + root.info.owner + "   ·   " : "时长 ")
+                      + (previewPopup.pageIndex < pageModel.count
+                         ? root.formatDuration(pageModel.get(previewPopup.pageIndex).duration) : "")
+                color: cSub
+                font.pixelSize: 11
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -2077,14 +2214,15 @@ Window {
                     color: cAccent
                     Text {
                         anchors.centerIn: parent
-                        text: "预览视频"
+                        text: "下载此P"
                         color: "#ffffff"
                         font.pixelSize: 13
+                        font.bold: true
                     }
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.openPreview(previewPopup.pageIndex)
+                        onClicked: root.downloadPage(previewPopup.pageIndex)
                     }
                 }
 
@@ -2106,6 +2244,56 @@ Window {
                         onClicked: previewPopup.close()
                     }
                 }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                text: "在浏览器查看原片"
+                color: cSub
+                font.pixelSize: 10
+                MouseArea {
+                    anchors.fill: parent
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.openPreview(previewPopup.pageIndex)
+                }
+            }
+        }
+    }
+
+    // 封面大图（应用内查看）
+    Popup {
+        id: coverViewer
+        width: root.width
+        height: root.height
+        x: 0
+        y: 0
+        padding: 0
+        modal: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { color: "#f2000000" }
+
+        contentItem: Item {
+            Image {
+                id: coverViewerImage
+                anchors.fill: parent
+                anchors.margins: 14
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+            }
+
+            Text {
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.bottom: parent.bottom
+                anchors.bottomMargin: 28
+                text: "点击任意位置关闭"
+                color: "#cfd6e2"
+                font.pixelSize: 11
+            }
+
+            MouseArea {
+                anchors.fill: parent
+                onClicked: root.closeCoverViewer()
             }
         }
     }
@@ -2559,17 +2747,381 @@ Window {
                 Text {
                     Layout.fillWidth: true
                     color: cSub
-                    font.pixelSize: 12
-                    lineHeight: 1.5
+                    font.pixelSize: 11
                     wrapMode: Text.Wrap
-                    text: "1. 复制视频链接、BV 号，或直接粘贴 App 的分享文本（带标题也可以），点击「解析」\n\n"
-                          + "2. 解析成功后选择画质：未登录最高 480P/720P，登录后可下载 1080P、4K 等高清\n\n"
-                          + "3. 多分P / 合集：解析后只默认勾选当前分P，可在列表中勾选更多，或点「全选」\n\n"
-                          + "4. 选择下载内容：视频 / 仅音频 / 仅字幕，点击「开始下载」加入任务队列\n\n"
-                          + "5. 任务支持暂停、继续、重试、删除；完成后点「播放」直接观看\n\n"
-                          + "6. 保存位置：默认「下载/B站视频」，桌面版可在设置中选择保存目录，底部「打开目录」可直达\n\n"
-                          + "7. 登录：点右上角「登录」，用 B站 App 扫码，或粘贴 Cookie\n\n"
-                          + "8. 设置里可调整同时下载数、失败重试次数、深浅色主题，并检查更新"
+                    text: "下面几个动画演示了最容易被忽略、但很好用的隐藏技巧。"
+                }
+
+                // ① 长按预览
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 112
+                    radius: 10
+                    color: cCardSoft
+                    border.color: cBorder
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Text {
+                            text: "① 长按分P：应用内预览，确认后再下载"
+                            color: cText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+
+                            Row {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                anchors.bottom: parent.bottom
+                                anchors.bottomMargin: 6
+                                spacing: 6
+                                Repeater {
+                                    model: 3
+                                    Rectangle {
+                                        width: 56
+                                        height: 34
+                                        radius: 6
+                                        color: cInput
+                                        border.color: cBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "P" + (index + 1)
+                                            color: cSub
+                                            font.pixelSize: 9
+                                        }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                id: touDemoFinger
+                                width: 14
+                                height: 14
+                                radius: 7
+                                color: cAccent
+                                opacity: 0.9
+                                x: parent.width / 2 - width / 2
+                                y: parent.height - 16
+                            }
+
+                            Rectangle {
+                                id: touDemoCard
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                anchors.margins: 2
+                                height: 34
+                                radius: 7
+                                color: cCard
+                                border.color: cAccent
+                                opacity: 0
+
+                                Row {
+                                    anchors.centerIn: parent
+                                    spacing: 8
+                                    Rectangle {
+                                        width: 36
+                                        height: 22
+                                        radius: 4
+                                        color: cInput
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "封面"
+                                            color: cSub
+                                            font.pixelSize: 7
+                                        }
+                                    }
+                                    Text {
+                                        text: "P2 预览 · 下载此P"
+                                        color: cText
+                                        font.pixelSize: 9
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                running: tutorialPopup.opened
+                                loops: Animation.Infinite
+                                PropertyAnimation {
+                                    target: touDemoFinger
+                                    property: "scale"
+                                    to: 0.65
+                                    duration: 220
+                                }
+                                PauseAnimation { duration: 500 }
+                                NumberAnimation {
+                                    target: touDemoCard
+                                    property: "opacity"
+                                    to: 1
+                                    duration: 220
+                                }
+                                PauseAnimation { duration: 1100 }
+                                NumberAnimation {
+                                    target: touDemoCard
+                                    property: "opacity"
+                                    to: 0
+                                    duration: 200
+                                }
+                                PauseAnimation { duration: 300 }
+                                PropertyAction {
+                                    target: touDemoFinger
+                                    property: "scale"
+                                    value: 1
+                                }
+                                PauseAnimation { duration: 200 }
+                            }
+                        }
+                    }
+                }
+
+                // ② 宫格多选
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 124
+                    radius: 10
+                    color: cCardSoft
+                    border.color: cBorder
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Text {
+                            text: "② 宫格视图：横滑选中整行，继续下滑框选多行"
+                            color: cText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            id: touSelDemo
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+
+                            property int count: 0
+
+                            Grid {
+                                anchors.centerIn: parent
+                                columns: 3
+                                spacing: 6
+                                Repeater {
+                                    model: 6
+                                    Rectangle {
+                                        width: 52
+                                        height: 30
+                                        radius: 5
+                                        color: index < touSelDemo.count ? cSelect : cInput
+                                        border.color: index < touSelDemo.count
+                                                      ? cSelectBorder : cBorder
+                                        Text {
+                                            anchors.centerIn: parent
+                                            text: "P" + (index + 1)
+                                                  + (index < touSelDemo.count ? " ✓" : "")
+                                            color: index < touSelDemo.count ? cAccent : cSub
+                                            font.pixelSize: 8
+                                        }
+                                    }
+                                }
+                            }
+
+                            SequentialAnimation {
+                                running: tutorialPopup.opened
+                                loops: Animation.Infinite
+                                PauseAnimation { duration: 400 }
+                                NumberAnimation {
+                                    target: touSelDemo
+                                    property: "count"
+                                    from: 0
+                                    to: 3
+                                    duration: 700
+                                }
+                                PauseAnimation { duration: 300 }
+                                NumberAnimation {
+                                    target: touSelDemo
+                                    property: "count"
+                                    from: 3
+                                    to: 6
+                                    duration: 700
+                                }
+                                PauseAnimation { duration: 1200 }
+                                PropertyAction {
+                                    target: touSelDemo
+                                    property: "count"
+                                    value: 0
+                                }
+                                PauseAnimation { duration: 300 }
+                            }
+                        }
+                    }
+                }
+
+                // ③ 粘贴 / 分享解析
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 112
+                    radius: 10
+                    color: cCardSoft
+                    border.color: cBorder
+
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 10
+                        spacing: 4
+
+                        Text {
+                            text: "③ 复制链接 / 从 B站分享到本应用，自动填入解析"
+                            color: cText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Item {
+                            id: touPasteDemo
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+
+                            property int typed: 0
+                            property real done: 0
+                            readonly property string sample: "【标题】 https://b23.tv/xxxx"
+
+                            Rectangle {
+                                anchors.fill: parent
+                                radius: 6
+                                color: cInput
+                                border.color: cBorder
+
+                                Text {
+                                    anchors.left: parent.left
+                                    anchors.right: parseMini.left
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    anchors.leftMargin: 8
+                                    anchors.rightMargin: 6
+                                    text: touPasteDemo.sample.substring(0, touPasteDemo.typed)
+                                    color: cText
+                                    font.pixelSize: 9
+                                    elide: Text.ElideRight
+                                }
+                            }
+
+                            Rectangle {
+                                id: parseMini
+                                anchors.right: parent.right
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 34
+                                height: 22
+                                radius: 5
+                                color: cAccent
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: "解析"
+                                    color: "#ffffff"
+                                    font.pixelSize: 8
+                                }
+                            }
+
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.bottom: parent.bottom
+                                height: 18
+                                width: touDoneLabel.implicitWidth + 12
+                                radius: 9
+                                color: "#cc2e7d5b"
+                                opacity: touPasteDemo.done
+                                Text {
+                                    id: touDoneLabel
+                                    anchors.centerIn: parent
+                                    text: "解析成功 · 10 个分P"
+                                    color: "#ffffff"
+                                    font.pixelSize: 8
+                                }
+                            }
+
+                            SequentialAnimation {
+                                running: tutorialPopup.opened
+                                loops: Animation.Infinite
+                                NumberAnimation {
+                                    target: touPasteDemo
+                                    property: "typed"
+                                    from: 0
+                                    to: touPasteDemo.sample.length
+                                    duration: 1500
+                                }
+                                PauseAnimation { duration: 300 }
+                                NumberAnimation {
+                                    target: touPasteDemo
+                                    property: "done"
+                                    to: 1
+                                    duration: 250
+                                }
+                                PauseAnimation { duration: 1300 }
+                                PropertyAction {
+                                    target: touPasteDemo
+                                    property: "typed"
+                                    value: 0
+                                }
+                                PropertyAction {
+                                    target: touPasteDemo
+                                    property: "done"
+                                    value: 0
+                                }
+                                PauseAnimation { duration: 300 }
+                            }
+                        }
+                    }
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    color: cSub
+                    font.pixelSize: 11
+                    lineHeight: 1.4
+                    wrapMode: Text.Wrap
+                    text: "更多隐藏技巧\n"
+                          + "· 分P很多时，在分P上方搜索框输入名称，回车直接定位\n"
+                          + "· 预览中点封面可看大图；「下载此P」不用返回列表勾选\n"
+                          + "· 下载中通知栏显示进度，完成后点「播放」直接观看\n"
+                          + "· 设置 → 后台保活：允许高耗电，避免切回应用时被系统重启\n"
+                          + "· 支持带标题的分享文本，会自动识别其中的链接"
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    color: cSub
+                    font.pixelSize: 11
+                    lineHeight: 1.4
+                    wrapMode: Text.Wrap
+                    text: "基础流程：粘贴 → 解析 → 选画质和分P → 开始下载。未登录最高 480P/720P，登录后可下载 1080P 及以上；文件默认保存到「下载/B站视频」。"
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 38
+                    radius: 10
+                    color: cInput
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
+                        text: "重新观看新手引导"
+                        color: cText
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            tutorialPopup.close();
+                            root.startTour();
+                        }
+                    }
                 }
             }
         }
@@ -2733,6 +3285,110 @@ Window {
                     onClicked: {
                         AppSettings.guideDone = true;
                         guidePopup.close();
+                        if (!AppSettings.tourDone)
+                            Qt.callLater(root.startTour);
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= 新手分步引导 =================
+    Item {
+        id: tourOverlay
+        anchors.fill: parent
+        z: 4000
+        visible: root.tourStep >= 0
+
+        Rectangle {
+            anchors.fill: parent
+            color: "#a6000000"
+            MouseArea { anchors.fill: parent }
+        }
+
+        Rectangle {
+            id: tourHole
+            color: "transparent"
+            border.color: cAccent
+            border.width: 2
+            radius: 12
+        }
+
+        Rectangle {
+            id: tourCard
+            width: Math.min(root.width - 48, 340)
+            height: 170
+            radius: 14
+            color: cCard
+            border.color: cBorder
+
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 14
+                spacing: 8
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.tourStep >= 0 && root.tourStep < root.tourSteps.length
+                          ? root.tourSteps[root.tourStep].title : ""
+                    color: cText
+                    font.pixelSize: 14
+                    font.bold: true
+                }
+
+                Text {
+                    Layout.fillWidth: true
+                    text: root.tourStep >= 0 && root.tourStep < root.tourSteps.length
+                          ? root.tourSteps[root.tourStep].desc : ""
+                    color: cSub
+                    font.pixelSize: 11
+                    wrapMode: Text.Wrap
+                    lineHeight: 1.35
+                }
+
+                Item { Layout.fillHeight: true }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: 10
+
+                    Text {
+                        text: (root.tourStep + 1) + " / " + root.tourSteps.length
+                        color: cSub
+                        font.pixelSize: 10
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    Text {
+                        text: "跳过"
+                        color: cSub
+                        font.pixelSize: 12
+                        padding: 8
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.finishTour()
+                        }
+                    }
+
+                    Rectangle {
+                        width: 84
+                        height: 34
+                        radius: 17
+                        color: cAccent
+                        Text {
+                            anchors.centerIn: parent
+                            text: root.tourStep + 1 >= root.tourSteps.length ? "完成" : "下一步"
+                            color: "#ffffff"
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: root.nextTourStep()
+                        }
                     }
                 }
             }
@@ -2745,6 +3401,8 @@ Window {
             AppSettings.quality = 80;
         if (!AppSettings.guideDone)
             guidePopup.open();
+        else if (!AppSettings.tourDone)
+            Qt.callLater(root.startTour);
         // 冷启动分享：同步取一次，避免信号早于界面就绪丢失
         var shared = BiliClient.consumeShareText();
         if (shared)

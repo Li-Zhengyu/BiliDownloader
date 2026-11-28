@@ -30,6 +30,7 @@ AppSettings::AppSettings(QObject *parent)
     m_retryCount = qBound(0, s.value(QStringLiteral("retryCount"), 2).toInt(), 3);
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
     m_guideDone = s.value(QStringLiteral("guideDone"), false).toBool();
+    m_tourDone = s.value(QStringLiteral("tourDone"), false).toBool();
     m_windowWidth = s.value(QStringLiteral("windowWidth"), 0).toInt();
     m_windowHeight = s.value(QStringLiteral("windowHeight"), 0).toInt();
     m_lastSessionJson = s.value(QStringLiteral("lastSession")).toString();
@@ -106,6 +107,15 @@ void AppSettings::setGuideDone(bool done)
     m_guideDone = done;
     settings().setValue(QStringLiteral("guideDone"), done);
     emit guideDoneChanged();
+}
+
+void AppSettings::setTourDone(bool done)
+{
+    if (done == m_tourDone)
+        return;
+    m_tourDone = done;
+    settings().setValue(QStringLiteral("tourDone"), done);
+    emit tourDoneChanged();
 }
 
 void AppSettings::saveWindowSize(int w, int h)
