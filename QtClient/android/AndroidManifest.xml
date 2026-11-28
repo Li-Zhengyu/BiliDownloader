@@ -54,6 +54,14 @@
                 android:value="true" />
         </activity>
 
+        <receiver
+            android:name=".PlayReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.bilidownloader.qt.PLAY" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.qtprovider"

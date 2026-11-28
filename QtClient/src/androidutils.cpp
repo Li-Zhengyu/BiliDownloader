@@ -250,13 +250,50 @@ void AndroidUtils::notifyFinished(const QString &title, const QString &path)
                              "(Ljava/lang/CharSequence;)Landroid/app/Notification$Builder;",
                              pathText.object());
     builder.callMethod<void>("setAutoCancel", "(Z)V", jboolean(true));
+
+    static jint nextId = 1;
+    const jint notifId = nextId++;
+
+    // 点击通知或「播放」按钮 → 用系统播放器打开该视频
+    {
+        QJniObject action = QJniObject::fromString(QStringLiteral("com.bilidownloader.qt.PLAY"));
+        QJniObject intent("android/content/Intent", "(Ljava/lang/String;)V", action.object());
+        QJniObject key = QJniObject::fromString(QStringLiteral("path"));
+        intent.callObjectMethod("putExtra",
+                                "(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;",
+                                key.object<jstring>(), pathText.object<jstring>());
+        QJniObject pkg = context.callObjectMethod("getPackageName", "()Ljava/lang/String;");
+        if (pkg.isValid())
+            intent.callObjectMethod("setPackage",
+                                    "(Ljava/lang/String;)Landroid/content/Intent;",
+                                    pkg.object<jstring>());
+        jint piFlags = 0x08000000; // FLAG_UPDATE_CURRENT
+        if (sdk >= 23)
+            piFlags |= 0x04000000; // FLAG_IMMUTABLE
+        QJniObject pi = QJniObject::callStaticObjectMethod(
+            "android/app/PendingIntent", "getBroadcast",
+            "(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;",
+            context.object(), jint(100 + notifId), intent.object(), piFlags);
+        if (pi.isValid()) {
+            builder.callObjectMethod(
+                "setContentIntent",
+                "(Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;", pi.object());
+            const jint playIcon =
+                QJniObject::getStaticField<jint>("android/R$drawable", "ic_media_play");
+            QJniObject playLabel = QJniObject::fromString(QStringLiteral("播放"));
+            builder.callObjectMethod(
+                "addAction",
+                "(ILjava/lang/CharSequence;Landroid/app/PendingIntent;)Landroid/app/Notification$Builder;",
+                playIcon, playLabel.object(), pi.object());
+        }
+    }
+
     QJniObject notification = builder.callObjectMethod(
         "build", "()Landroid/app/Notification;");
     if (!notification.isValid())
         return;
 
-    static jint nextId = 1;
-    nm.callMethod<void>("notify", "(ILandroid/app/Notification;)V", nextId++, notification.object());
+    nm.callMethod<void>("notify", "(ILandroid/app/Notification;)V", notifId, notification.object());
 }
 
 void AndroidUtils::showDownloadProgress(int percent, int activeCount)
