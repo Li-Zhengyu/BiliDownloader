@@ -254,7 +254,7 @@ Window {
             return;
         }
         DownloadManager.enqueue(root.info, pages, AppSettings.mode);
-        toast("已加入下载队列 · " + pages.length + " 个任务");
+        toast("已加入下载队列 · " + pages.length + " 个分P");
         taskPopup.open();
     }
 
@@ -917,31 +917,47 @@ Window {
 
                                 Repeater {
                                     model: [
-                                        { label: "视频", value: 0 },
-                                        { label: "仅音频", value: 1 },
-                                        { label: "仅字幕", value: 2 },
-                                        { label: "合集打包", value: 3 }
+                                        { label: "视频", value: 1 },
+                                        { label: "音频", value: 2 },
+                                        { label: "字幕", value: 4 },
+                                        { label: "合集打包", value: 8 }
                                     ]
 
                                     delegate: Rectangle {
                                         width: modeLabel.implicitWidth + 30
                                         height: root.compact ? 36 : 32
                                         radius: 16
-                                        color: AppSettings.mode === modelData.value ? cSelect : cInput
-                                        border.color: AppSettings.mode === modelData.value ? cAccent : cBorder
+                                        color: (AppSettings.mode & modelData.value) !== 0
+                                               ? cSelect : cInput
+                                        border.color: (AppSettings.mode & modelData.value) !== 0
+                                                      ? cAccent : cBorder
 
                                         Text {
                                             id: modeLabel
                                             anchors.centerIn: parent
                                             text: modelData.label
-                                            color: AppSettings.mode === modelData.value ? cAccent : cText
+                                            color: (AppSettings.mode & modelData.value) !== 0
+                                                   ? cAccent : cText
                                             font.pixelSize: 12
                                         }
 
                                         MouseArea {
                                             anchors.fill: parent
                                             cursorShape: Qt.PointingHandCursor
-                                            onClicked: AppSettings.mode = modelData.value
+                                            onClicked: {
+                                                var bit = modelData.value;
+                                                var m = AppSettings.mode;
+                                                if ((m & bit) !== 0) {
+                                                    var next = m & ~bit;
+                                                    if ((next & 7) === 0) {
+                                                        root.toast("至少保留视频/音频/字幕中的一项");
+                                                        return;
+                                                    }
+                                                    AppSettings.mode = next;
+                                                } else {
+                                                    AppSettings.mode = m | bit;
+                                                }
+                                            }
                                         }
                                     }
                                 }
