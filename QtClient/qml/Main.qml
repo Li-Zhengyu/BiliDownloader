@@ -22,6 +22,10 @@ Window {
         if (Qt.platform.os !== "android")
             AppSettings.saveWindowSize(width, height);
     }
+    onActiveChanged: {
+        if (!active)
+            root.saveSession();
+    }
 
     // 主题：0 跟随系统，1 深色，2 浅色
     readonly property bool dark: AppSettings.themeMode === 1
@@ -190,11 +194,56 @@ Window {
         var count = list.length;
         var kind = isSeries ? "合集" : "分P";
         setStatus("解析成功，共 " + count + " 个" + kind + "，选择后即可开始下载", false);
+        root.saveSession();
+    }
+
+    // 进程被系统回收后，恢复上次解析结果与勾选
+    function saveSession() {
+        if (!root.info || pageModel.count === 0)
+            return;
+        var checked = [];
+        for (var i = 0; i < pageModel.count; i++) {
+            if (pageModel.get(i).checked)
+                checked.push(i);
+        }
+        AppSettings.lastSessionJson = JSON.stringify({
+            input: urlField.text,
+            info: root.info,
+            checked: checked,
+            ts: Date.now()
+        });
+    }
+
+    function restoreSession() {
+        var raw = AppSettings.lastSessionJson;
+        if (!raw)
+            return false;
+        try {
+            var s = JSON.parse(raw);
+            if (!s || !s.info)
+                return false;
+            if (Date.now() - (s.ts || 0) > 3 * 24 * 3600 * 1000)
+                return false;
+            root.applyInfo(s.info);
+            urlField.text = s.input || "";
+            var keep = {};
+            var list = s.checked || [];
+            for (var i = 0; i < list.length; i++)
+                keep[list[i]] = true;
+            for (var j = 0; j < pageModel.count; j++)
+                pageModel.setProperty(j, "checked", keep[j] === true);
+            setStatus("已恢复上次解析结果，可继续操作", false);
+            root.saveSession();
+            return true;
+        } catch (e) {
+            return false;
+        }
     }
 
     function setAllChecked(checked) {
         for (var i = 0; i < pageModel.count; i++)
             pageModel.setProperty(i, "checked", checked);
+        root.saveSession();
     }
 
     Connections {
@@ -889,7 +938,10 @@ Window {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: pageModel.setProperty(index, "checked", !checked)
+                                    onClicked: {
+                                        pageModel.setProperty(index, "checked", !checked);
+                                        root.saveSession();
+                                    }
                                 }
                             }
                         }
@@ -1031,6 +1083,7 @@ Window {
                                         if (!moved)
                                             pageModel.setProperty(index, "checked", !checked);
                                         selecting = false;
+                                        root.saveSession();
                                     }
                                     onCanceled: {
                                         selecting = false;
@@ -2306,6 +2359,8 @@ Window {
         var shared = BiliClient.consumeShareText();
         if (shared)
             root.handleShared(shared);
+        else
+            root.restoreSession();
         BiliClient.startShareWatch();
         root.refreshGroupStats();
     }

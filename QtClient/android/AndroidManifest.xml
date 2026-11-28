@@ -23,7 +23,8 @@
         <activity
             android:name=".BiliActivity"
             android:configChanges="orientation|uiMode|screenLayout|screenSize|smallestScreenSize|layoutDirection|locale|fontScale|keyboard|keyboardHidden|navigation|mcc|mnc|density"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
+            android:alwaysRetainTaskState="true"
             android:screenOrientation="unspecified"
             android:exported="true">
             <intent-filter>
@@ -46,6 +47,10 @@
           <meta-data
                 android:name="android.app.arguments"
                 android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
+
+          <meta-data
+                android:name="android.app.background_running"
+                android:value="true" />
         </activity>
 
         <provider
