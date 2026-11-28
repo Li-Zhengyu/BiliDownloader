@@ -47,6 +47,10 @@ public:
     Q_INVOKABLE void checkUpdate();
     /// 立即检查系统分享内容（Android），也会由定时器周期调用
     Q_INVOKABLE void checkShareText();
+    /// 取出待处理的分享文本（Android，无则返回空串）
+    Q_INVOKABLE QString consumeShareText();
+    /// QML 就绪后开始监听系统分享（Android）
+    Q_INVOKABLE void startShareWatch();
 
     using PlayUrlCallback = std::function<void(bool ok, const QVariantMap &data, const QString &error)>;
     using SubtitleCallback = std::function<void(bool ok, const QVariantList &list, const QString &error)>;
@@ -99,6 +103,7 @@ private:
     int m_requestedPage = 1;
 
     QTimer *m_qrTimer = nullptr;
+    QTimer *m_shareTimer = nullptr;
     QString m_qrKey;
     QString m_qrImage;
     QString m_qrStatus;

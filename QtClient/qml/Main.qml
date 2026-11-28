@@ -87,6 +87,14 @@ Window {
         toastTimer.restart();
     }
 
+    function handleShared(text) {
+        if (!text)
+            return;
+        urlField.text = text;
+        toast("已接收分享内容，正在解析…");
+        Qt.callLater(function () { root.doParse(); });
+    }
+
     function doParse() {
         var text = urlField.text.trim();
         if (text.length === 0) {
@@ -176,11 +184,7 @@ Window {
             toast(message);
         }
         function onLoginMessage(message, error) { root.toast(message); }
-        function onSharedText(text) {
-            urlField.text = text;
-            root.toast("已接收分享内容，正在解析…");
-            root.doParse();
-        }
+        function onSharedText(text) { root.handleShared(text); }
         function onUpdateFound(version, url, notes, forced) {
             root.latestVersion = version;
             root.latestUrl = url;
@@ -2196,6 +2200,10 @@ Window {
             AppSettings.quality = 80;
         if (!AppSettings.guideDone)
             guidePopup.open();
-        BiliClient.checkShareText();
+        // 冷启动分享：同步取一次，避免信号早于界面就绪丢失
+        var shared = BiliClient.consumeShareText();
+        if (shared)
+            root.handleShared(shared);
+        BiliClient.startShareWatch();
     }
 }
