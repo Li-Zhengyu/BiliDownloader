@@ -75,6 +75,8 @@ public:
     Q_INVOKABLE QString localOutputDir() const;
     /// 按视频标题分组的统计：{ 标题: { total, done, failed } }
     Q_INVOKABLE QVariantMap groupStats() const;
+    /// 该分P是否已下载完成（按 cid，或 bvid+分P名 匹配历史）
+    Q_INVOKABLE bool isDownloaded(const QString &bvid, qint64 cid, const QString &part) const;
 
 signals:
     void countsChanged();

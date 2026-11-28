@@ -212,6 +212,8 @@ Window {
                 part: p.part || ("P" + (i + 1)),
                 duration: p.duration || 0,
                 cover: root.coverUrl(p.cover || data.pic || ""),
+                downloaded: DownloadManager.isDownloaded(p.bvid || "", p.cid || 0,
+                                                        p.part || ("P" + (i + 1))),
                 checked: isCurrent
             });
         }
@@ -288,6 +290,61 @@ Window {
             pageModel.setProperty(i, "checked", value);
     }
 
+    // 刷新各分P的「已下载」标记
+    function refreshDownloadedFlags() {
+        for (var i = 0; i < pageModel.count; i++) {
+            var p = pageModel.get(i);
+            var done = DownloadManager.isDownloaded(p.bvid, p.cid, p.part);
+            if (p.downloaded !== done)
+                pageModel.setProperty(i, "downloaded", done);
+        }
+    }
+
+    // 按关键字定位分P（列表/宫格同步滚动）
+    function locatePage(keyword) {
+        var k = String(keyword || "").trim().toLowerCase();
+        if (k.length === 0)
+            return;
+        for (var i = 0; i < pageModel.count; i++) {
+            var p = pageModel.get(i);
+            var hay = String(p.part || "").toLowerCase();
+            if (hay.indexOf(k) >= 0) {
+                if (pageList.count > i)
+                    pageList.positionViewAtIndex(i, ListView.Center);
+                if (pageGrid.count > i)
+                    pageGrid.positionViewAtIndex(i, GridView.Center);
+                root.toast("已定位到 P" + (i + 1) + "  " + p.part);
+                return;
+            }
+        }
+        root.toast("未找到包含「" + keyword + "」的分P");
+    }
+
+    // 长按分P → 弹出预览卡片，避免下错
+    function showPreview(index) {
+        if (index < 0 || index >= pageModel.count)
+            return;
+        previewPopup.pageIndex = index;
+        previewPopup.open();
+    }
+
+    function openPreview(index) {
+        if (!root.info || index < 0 || index >= pageModel.count)
+            return;
+        var p = pageModel.get(index);
+        var bv = p.bvid || root.info.bvid || "";
+        if (!bv) {
+            root.toast("缺少视频编号，无法预览");
+            return;
+        }
+        var isSeries = root.info.series && root.info.series.length > 0;
+        var url = "https://www.bilibili.com/video/" + bv;
+        if (!isSeries)
+            url += "?p=" + (index + 1);
+        AppSettings.openUrl(url);
+        previewPopup.close();
+    }
+
     Connections {
         target: BiliClient
         function onParsed(data) { root.applyInfo(data); }
@@ -313,7 +370,10 @@ Window {
         function onTaskFinished(title, path) { root.toast("下载完成 · " + title); }
         function onTaskFailed(title, error) { root.toast("下载失败 · " + title + " · " + error); }
         function onMessage(text, error) { root.toast(text); }
-        function onCountsChanged() { root.refreshGroupStats(); }
+        function onCountsChanged() {
+            root.refreshGroupStats();
+            root.refreshDownloadedFlags();
+        }
     }
 
     Timer {
@@ -936,6 +996,42 @@ Window {
                             }
                         }
 
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 34
+                            visible: pageModel.count > 8
+                            radius: 8
+                            color: cInput
+                            border.color: cBorder
+
+                            TextField {
+                                id: pageSearch
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 44
+                                background: null
+                                color: cText
+                                font.pixelSize: 12
+                                placeholderText: "搜索分P名称，回车定位"
+                                placeholderTextColor: cSub
+                                onAccepted: root.locatePage(text)
+                            }
+
+                            Text {
+                                anchors.right: parent.right
+                                anchors.rightMargin: 10
+                                anchors.verticalCenter: parent.verticalCenter
+                                text: pageSearch.text.length > 0 ? "定位" : ""
+                                color: cAccent
+                                font.pixelSize: 12
+                                MouseArea {
+                                    anchors.fill: parent
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: root.locatePage(pageSearch.text)
+                                }
+                            }
+                        }
+
                         ListView {
                             id: pageList
                             Layout.fillWidth: true
@@ -988,6 +1084,13 @@ Window {
                                     }
 
                                     Text {
+                                        visible: downloaded
+                                        text: "已下载"
+                                        color: cAccent
+                                        font.pixelSize: 10
+                                    }
+
+                                    Text {
                                         text: root.formatDuration(duration)
                                         color: cSub
                                         font.pixelSize: 11
@@ -997,7 +1100,15 @@ Window {
                                 MouseArea {
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
+                                    property bool longPressed: false
+                                    onPressed: longPressed = false
+                                    onPressAndHold: {
+                                        longPressed = true;
+                                        root.showPreview(index);
+                                    }
                                     onClicked: {
+                                        if (longPressed)
+                                            return;
                                         pageModel.setProperty(index, "checked", !checked);
                                         root.saveSession();
                                     }
@@ -1066,6 +1177,24 @@ Window {
                                     }
 
                                     Rectangle {
+                                        visible: downloaded
+                                        anchors.right: parent.right
+                                        anchors.bottom: parent.bottom
+                                        anchors.margins: 3
+                                        width: dlBadge.implicitWidth + 8
+                                        height: 15
+                                        radius: 4
+                                        color: "#cc2e7d5b"
+                                        Text {
+                                            id: dlBadge
+                                            anchors.centerIn: parent
+                                            text: "已下载"
+                                            color: "#ffffff"
+                                            font.pixelSize: 9
+                                        }
+                                    }
+
+                                    Rectangle {
                                         anchors.right: parent.right
                                         anchors.top: parent.top
                                         anchors.margins: 3
@@ -1107,6 +1236,7 @@ Window {
                                     property bool targetValue: true
                                     property int anchorIndex: -1
                                     property int lastIndex: -1
+                                    property bool longPressed: false
 
                                     function indexAtPoint(px, py) {
                                         var pt = mapToItem(pageGrid, px, py);
@@ -1126,8 +1256,13 @@ Window {
                                         startY = mouse.y;
                                         selecting = false;
                                         moved = false;
+                                        longPressed = false;
                                         anchorIndex = index;
                                         lastIndex = index;
+                                    }
+                                    onPressAndHold: {
+                                        longPressed = true;
+                                        root.showPreview(index);
                                     }
                                     onPositionChanged: {
                                         var dx = mouse.x - startX;
@@ -1154,7 +1289,7 @@ Window {
                                         }
                                     }
                                     onReleased: {
-                                        if (!moved)
+                                        if (!moved && !longPressed)
                                             pageModel.setProperty(index, "checked", !checked);
                                         selecting = false;
                                         pageGrid.interactive = true;
@@ -1866,6 +2001,109 @@ Window {
                             else
                                 cookieField.text = "";
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    // ================= 分P 预览（长按） =================
+    Popup {
+        id: previewPopup
+        property int pageIndex: 0
+        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 } }
+        width: Math.min(root.width - 48, 380)
+        anchors.centerIn: parent
+        modal: true
+        padding: 16
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle {
+            color: cCard
+            radius: 14
+            border.color: cBorder
+        }
+
+        contentItem: ColumnLayout {
+            spacing: 10
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: 150
+                radius: 10
+                color: cInput
+                clip: true
+
+                Image {
+                    anchors.fill: parent
+                    source: previewPopup.pageIndex >= 0 && previewPopup.pageIndex < pageModel.count
+                            ? pageModel.get(previewPopup.pageIndex).cover : ""
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "P" + (previewPopup.pageIndex + 1) + "  "
+                      + (previewPopup.pageIndex < pageModel.count
+                         ? pageModel.get(previewPopup.pageIndex).part : "")
+                color: cText
+                font.pixelSize: 14
+                font.bold: true
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: !!(root.info && root.info.title)
+                text: root.info ? root.info.title : ""
+                color: cSub
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: cAccent
+                    Text {
+                        anchors.centerIn: parent
+                        text: "预览视频"
+                        color: "#ffffff"
+                        font.pixelSize: 13
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: root.openPreview(previewPopup.pageIndex)
+                    }
+                }
+
+                Rectangle {
+                    Layout.preferredWidth: 88
+                    Layout.preferredHeight: 40
+                    radius: 10
+                    color: cInput
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
+                        text: "关闭"
+                        color: cText
+                        font.pixelSize: 13
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: previewPopup.close()
                     }
                 }
             }
