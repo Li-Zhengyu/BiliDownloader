@@ -34,6 +34,15 @@ void openUrl(const QString &url);
 /// 打开系统电池优化设置（引导用户允许后台运行，避免被系统杀进程）
 void openBatterySettings();
 
+/// 在应用内打开 B站网页登录页（WebView）
+void startWebLogin();
+
+/// 取走网页登录得到的 Cookie；空串表示尚未完成，__cancel__ 表示用户关闭了登录页
+QString takeWebLoginCookie();
+
+/// 清除 WebView 中保存的 B站登录 Cookie
+void clearWebLoginCookies();
+
 /// 当前应用是否已允许忽略电池优化（后台保活）
 bool isBatteryOptimizationIgnored();
 

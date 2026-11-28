@@ -41,6 +41,8 @@ public:
 
     Q_INVOKABLE void startQrLogin();
     Q_INVOKABLE void stopQrLogin();
+    /// 网页登录：Android 在应用内打开 B站登录页（桌面端打开系统浏览器）
+    Q_INVOKABLE void startWebLogin();
     Q_INVOKABLE bool loginWithCookie(const QString &raw);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refreshLogin();
@@ -105,6 +107,8 @@ private:
     int m_requestedPage = 1;
 
     QTimer *m_qrTimer = nullptr;
+    QTimer *m_webLoginTimer = nullptr;
+    int m_webLoginPolls = 0;
     QTimer *m_shareTimer = nullptr;
     QString m_qrKey;
     QString m_qrImage;
