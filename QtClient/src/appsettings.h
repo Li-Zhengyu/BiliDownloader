@@ -65,6 +65,15 @@ public:
 
     Q_INVOKABLE void openOutputDir() const;
 
+    /// 打开系统后台保活设置（仅 Android 生效）
+    Q_INVOKABLE void openBatterySettings() const;
+
+    /// 是否已允许后台高耗电/忽略电池优化（非 Android 恒为 true）
+    Q_INVOKABLE bool isBatteryUnrestricted() const;
+
+    /// 系统剪贴板文本（用于识别复制来的 B 站链接）
+    Q_INVOKABLE QString clipboardText() const;
+
 signals:
     void outputDirChanged();
     void qualityChanged();

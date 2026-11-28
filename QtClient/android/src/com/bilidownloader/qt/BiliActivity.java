@@ -1,8 +1,13 @@
 package com.bilidownloader.qt;
 
+import android.app.Activity;
 import android.content.ClipData;
+import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
+import android.os.PowerManager;
+import android.provider.Settings;
 
 import org.qtproject.qt.android.bindings.QtActivity;
 
@@ -21,11 +26,75 @@ public class BiliActivity extends QtActivity {
     private static final String PREFS_FILE = BASE_DIR + "/share_pending.txt";
 
     private static volatile String pendingSharedText = null;
+    private static volatile BiliActivity sInstance = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        sInstance = this;
         capture(getIntent());
         super.onCreate(savedInstanceState);
+    }
+
+    @Override
+    public void onDestroy() {
+        if (sInstance == this)
+            sInstance = null;
+        super.onDestroy();
+    }
+
+    /** 跳到系统「后台耗电/电池优化」设置，逐级回退以适配国产 ROM。 */
+    public static void openBatterySettings() {
+        final Activity activity = sInstance;
+        if (activity == null)
+            return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                final String pkg = activity.getPackageName();
+                // 1) 系统“忽略电池优化”授权对话框
+                try {
+                    Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + pkg));
+                    activity.startActivity(i);
+                    log("battery: request sent");
+                    return;
+                } catch (Throwable t) {
+                    log("battery: request failed " + t);
+                }
+                // 2) 应用详情页（大多数 ROM 可在此找到耗电管理）
+                try {
+                    Intent i = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:" + pkg));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(i);
+                    log("battery: details sent");
+                    return;
+                } catch (Throwable t) {
+                    log("battery: details failed " + t);
+                }
+                // 3) 电池优化应用列表
+                try {
+                    activity.startActivity(new Intent(
+                            Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+                    log("battery: list sent");
+                } catch (Throwable t) {
+                    log("battery: list failed " + t);
+                }
+            }
+        });
+    }
+
+    /** 是否已允许忽略电池优化（即“允许后台高耗电”）。 */
+    public static boolean isIgnoringBatteryOptimizations() {
+        Activity activity = sInstance;
+        if (activity == null)
+            return false;
+        try {
+            PowerManager pm = (PowerManager) activity.getSystemService(Context.POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(activity.getPackageName());
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     @Override

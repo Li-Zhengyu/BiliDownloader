@@ -25,6 +25,11 @@ Window {
     onActiveChanged: {
         if (!active)
             root.saveSession();
+        else {
+            if (root.isAndroid)
+                Qt.callLater(root.refreshBatteryState);
+            Qt.callLater(root.checkClipboard);
+        }
     }
 
     // 主题：0 跟随系统，1 深色，2 浅色
@@ -79,6 +84,12 @@ Window {
     }
     property string statusText: "粘贴视频链接或 BV 号，点击解析"
     property bool statusError: false
+    property bool batteryOk: true
+
+    function refreshBatteryState() {
+        if (isAndroid)
+            batteryOk = AppSettings.isBatteryUnrestricted();
+    }
 
     property string latestVersion: ""
     property string latestUrl: ""
@@ -118,6 +129,28 @@ Window {
         urlField.text = text;
         toast("已接收分享内容，正在解析…");
         Qt.callLater(function () { root.doParse(); });
+    }
+
+    function looksLikeBiliLink(text) {
+        if (!text)
+            return false;
+        var t = text.toLowerCase();
+        return t.indexOf("b23.tv") >= 0 || t.indexOf("bilibili.com") >= 0
+                || t.indexOf("bili2233.cn") >= 0
+                || /BV[0-9A-Za-z]{10}/.test(text) || /\bav\d+/.test(t);
+    }
+
+    // 切回应用时，从剪贴板识别 B 站链接并填入输入框（不自动解析）
+    function checkClipboard() {
+        var text = AppSettings.clipboardText();
+        if (!text || !root.looksLikeBiliLink(text))
+            return;
+        text = text.trim();
+        if (text === urlField.text.trim())
+            return;
+        urlField.text = text;
+        setStatus("已从剪贴板填入链接，点击「解析」即可下载", false);
+        toast("已从剪贴板识别到链接");
     }
 
     function doParse() {
@@ -1805,6 +1838,7 @@ Window {
         modal: true
         padding: 20
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onOpened: root.refreshBatteryState()
         background: Rectangle {
             color: cCard
             radius: 14
@@ -2032,6 +2066,80 @@ Window {
                         }
                     }
                 }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.isAndroid
+                text: "后台保活"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                visible: root.isAndroid
+                Layout.preferredHeight: batteryCol.implicitHeight + 24
+                radius: 10
+                color: cInput
+                border.color: root.batteryOk ? "#3f9d6a" : cBorder
+
+                ColumnLayout {
+                    id: batteryCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    spacing: 7
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: root.batteryOk ? "已允许后台运行" : "未允许后台运行 · 切回应用可能被系统重启"
+                        color: root.batteryOk ? "#3f9d6a" : cText
+                        font.pixelSize: 12
+                        font.bold: true
+                        wrapMode: Text.Wrap
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: "在系统设置中允许本应用「后台高耗电 / 自启动」，可避免切到后台后被系统清理，下载也会更稳定。"
+                        color: cSub
+                        font.pixelSize: 10
+                        lineHeight: 1.3
+                        wrapMode: Text.Wrap
+                    }
+
+                    Rectangle {
+                        Layout.preferredWidth: 110
+                        Layout.preferredHeight: 32
+                        radius: 16
+                        color: cAccent
+                        Text {
+                            anchors.centerIn: parent
+                            text: "去系统设置"
+                            color: "#ffffff"
+                            font.pixelSize: 12
+                        }
+                        MouseArea {
+                            anchors.fill: parent
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: {
+                                AppSettings.openBatterySettings();
+                                root.toast("请允许本应用后台运行（后台高耗电）");
+                                batteryRefreshTimer.restart();
+                            }
+                        }
+                    }
+                }
+            }
+
+            Timer {
+                id: batteryRefreshTimer
+                interval: 2000
+                repeat: true
+                running: root.isAndroid && settingsPopup.opened
+                onTriggered: root.refreshBatteryState()
             }
 
             Text {
@@ -2312,6 +2420,7 @@ Window {
                       + "• 任务支持暂停、继续、重试，完成后点「播放」直接观看\n"
                       + "• 登录后可下载 1080P / 4K 等高清画质\n"
                       + "• 文件默认保存到「下载/B站视频」，可用底部「打开目录」查看"
+                      + (root.isAndroid ? "\n• 建议在「设置 → 后台保活」中允许后台高耗电，避免切回应用时被系统重启" : "")
                 color: cSub
                 font.pixelSize: 12
                 lineHeight: 1.4
@@ -2359,9 +2468,15 @@ Window {
         var shared = BiliClient.consumeShareText();
         if (shared)
             root.handleShared(shared);
-        else
-            root.restoreSession();
+        else if (!root.restoreSession())
+            Qt.callLater(root.checkClipboard);
         BiliClient.startShareWatch();
         root.refreshGroupStats();
+        root.refreshBatteryState();
+        if (root.isAndroid && !root.batteryOk && AppSettings.guideDone) {
+            Qt.callLater(function () {
+                root.toast("建议在「设置 → 后台保活」中允许后台高耗电，避免返回时被重启");
+            });
+        }
     }
 }
