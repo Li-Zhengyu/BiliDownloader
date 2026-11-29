@@ -10,6 +10,7 @@
 
 class QNetworkReply;
 class QTimer;
+class QFile;
 
 /// B站接口访问：短链解析、BV/av 识别、视频信息（分P + 合集）、播放地址、登录
 class BiliClient : public QObject
@@ -54,6 +55,14 @@ public:
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refreshLogin();
     Q_INVOKABLE void checkUpdate();
+    /// 应用内下载更新安装包（Android 下载 APK，Windows 下载安装程序）
+    Q_INVOKABLE void downloadUpdate(const QString &url);
+    /// 启动已下载的安装包（Android 调系统安装器，桌面端运行安装程序）
+    Q_INVOKABLE void installUpdate();
+    Q_INVOKABLE void cancelUpdate();
+    bool updateDownloading() const { return m_updateReply != nullptr; }
+    bool updateReady() const { return !m_updatePath.isEmpty(); }
+    int updatePercent() const { return m_updatePercent; }
     /// 立即检查系统分享内容（Android），也会由定时器周期调用
     Q_INVOKABLE void checkShareText();
     /// 取出待处理的分享文本（Android，无则返回空串）
@@ -79,6 +88,11 @@ signals:
     void updateFound(const QString &version, const QString &url, const QString &notes, bool forced);
     void updateNone();
     void updateFailed(const QString &message);
+    /// 更新包下载进度（百分比 0-100）
+    void updateProgress(int percent);
+    /// 更新包已下载完成，path 为本地安装包路径
+    void updateReady(const QString &path);
+    void updateDownloadFailed(const QString &message);
     /// 系统「分享到应用」传入的文本（仅 Android）
     void sharedText(const QString &text);
 
@@ -125,4 +139,9 @@ private:
     QString m_qrKey;
     QString m_qrImage;
     QString m_qrStatus;
+
+    QNetworkReply *m_updateReply = nullptr;
+    QFile *m_updateFile = nullptr;
+    QString m_updatePath;
+    int m_updatePercent = 0;
 };

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 
-project(BiliDownloader VERSION 2.0.1 LANGUAGES CXX)
+project(BiliDownloader VERSION 2.0.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,7 @@ qt_add_resources(BiliDownloader "qml"
     PREFIX "/"
     FILES
         qml/Main.qml
+        resources/appicon.png
         resources/glow_pink.png
         resources/glow_purple.png
         resources/glow_cyan.png
@@ -52,7 +53,7 @@ if(ANDROID)
         QT_ANDROID_PACKAGE_NAME "com.bilidownloader.qt"
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-        QT_ANDROID_VERSION_CODE 20001
+        QT_ANDROID_VERSION_CODE 20002
         QT_ANDROID_MIN_SDK_VERSION 23
         QT_ANDROID_TARGET_SDK_VERSION 34
         QT_ANDROID_PERMISSIONS "android.permission.WRITE_EXTERNAL_STORAGE;android.permission.READ_EXTERNAL_STORAGE;android.permission.WAKE_LOCK;android.permission.POST_NOTIFICATIONS;android.permission.VIBRATE"

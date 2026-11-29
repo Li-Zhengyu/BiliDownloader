@@ -28,6 +28,9 @@ void scanMedia(const QString &filePath);
 /// 调用系统播放器播放本地视频
 bool playVideo(const QString &filePath);
 
+/// 用系统安装器安装已下载的 APK
+bool installApk(const QString &filePath);
+
 /// 用系统浏览器打开链接
 void openUrl(const QString &url);
 
