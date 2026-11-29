@@ -45,6 +45,20 @@ QNetworkRequest makeRequest(const QUrl &url, const QString &buvid)
     return req;
 }
 
+/// 校验下载到的安装包文件头，避免把网页等无效内容当成安装包
+bool isInstallerFile(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return false;
+    const QByteArray head = file.read(2);
+#ifdef Q_OS_ANDROID
+    return head == "PK"; // APK 本质是 ZIP 包
+#else
+    return head == "MZ"; // Windows 可执行文件
+#endif
+}
+
 QString buvid3()
 {
     static const QString value = [] {
@@ -300,7 +314,25 @@ void BiliClient::checkUpdate()
             emit updateNone();
             return;
         }
-        emit updateFound(tag, url, body.left(600), forced);
+        // 从 Release 附件里挑出安装包（Android 取 .apk，桌面端取 .exe）
+        QString downloadUrl;
+#ifdef Q_OS_ANDROID
+        const QString assetSuffix = QStringLiteral(".apk");
+#else
+        const QString assetSuffix = QStringLiteral(".exe");
+#endif
+        const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
+        for (const QJsonValue &value : assets) {
+            const QJsonObject asset = value.toObject();
+            const QString dl = asset.value(QStringLiteral("browser_download_url")).toString();
+            if (!dl.isEmpty() && dl.endsWith(assetSuffix, Qt::CaseInsensitive)) {
+                downloadUrl = dl;
+                break;
+            }
+        }
+        if (downloadUrl.isEmpty())
+            downloadUrl = url;
+        emit updateFound(tag, downloadUrl, body.left(600), forced);
     });
 }
 
@@ -386,7 +418,7 @@ void BiliClient::downloadUpdate(const QString &url)
             emit updateProgress(0);
             return;
         }
-        if (!ok || path.isEmpty() || QFileInfo(path).size() < 4096) {
+        if (!ok || path.isEmpty() || QFileInfo(path).size() < 4096 || !isInstallerFile(path)) {
             if (!path.isEmpty())
                 QFile::remove(path);
             m_updatePercent = 0;

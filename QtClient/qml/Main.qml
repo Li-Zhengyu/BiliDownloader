@@ -479,8 +479,8 @@ Window {
             root.latestUrl = url;
             root.latestNotes = notes;
             root.forceUpdate = forced;
-            root.updateState = BiliClient.updateReady() ? 2 : 0;
-            root.updatePercent = BiliClient.updateReady() ? 100 : 0;
+            root.updateState = BiliClient.isUpdateReady() ? 2 : 0;
+            root.updatePercent = BiliClient.isUpdateReady() ? 100 : 0;
             updatePopup.open();
         }
         function onUpdateNone() { root.toast("当前已是最新版本"); }
@@ -594,9 +594,13 @@ Window {
                 spacing: compact ? 6 : 12
 
                 Image {
-                    width: compact ? 28 : 32
-                    height: width
+                    Layout.preferredWidth: compact ? 28 : 32
+                    Layout.preferredHeight: compact ? 28 : 32
+                    Layout.maximumWidth: compact ? 28 : 32
+                    Layout.maximumHeight: compact ? 28 : 32
                     source: "qrc:/resources/appicon.png"
+                    sourceSize.width: 96
+                    sourceSize.height: 96
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     mipmap: true
