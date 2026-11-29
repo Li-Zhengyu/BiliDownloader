@@ -167,6 +167,9 @@ Window {
     property string latestUrl: ""
     property string latestNotes: ""
     property bool forceUpdate: false
+    // 更新状态：0 未开始 1 下载中 2 待安装 3 下载失败
+    property int updateState: 0
+    property int updatePercent: 0
 
     ListModel { id: pageModel }
 
@@ -476,10 +479,25 @@ Window {
             root.latestUrl = url;
             root.latestNotes = notes;
             root.forceUpdate = forced;
+            root.updateState = BiliClient.updateReady() ? 2 : 0;
+            root.updatePercent = BiliClient.updateReady() ? 100 : 0;
             updatePopup.open();
         }
         function onUpdateNone() { root.toast("当前已是最新版本"); }
         function onUpdateFailed(message) { root.toast(message); }
+        function onUpdateProgress(percent) {
+            root.updatePercent = percent;
+            if (root.updateState === 0)
+                root.updateState = 1;
+        }
+        function onUpdateReady(path) {
+            root.updatePercent = 100;
+            root.updateState = 2;
+        }
+        function onUpdateDownloadFailed(message) {
+            root.updateState = 3;
+            root.toast(message);
+        }
     }
 
     Connections {
@@ -575,21 +593,13 @@ Window {
                 anchors.rightMargin: compact ? 12 : 18
                 spacing: compact ? 6 : 12
 
-                Rectangle {
+                Image {
                     width: compact ? 28 : 32
-                    height: compact ? 28 : 32
-                    radius: compact ? 9 : 10
-                    gradient: Gradient {
-                        GradientStop { position: 0.0; color: "#fb7299" }
-                        GradientStop { position: 1.0; color: "#ff9db8" }
-                    }
-                    Text {
-                        anchors.centerIn: parent
-                        text: "B"
-                        color: "#ffffff"
-                        font.pixelSize: compact ? 17 : 19
-                        font.bold: true
-                    }
+                    height: width
+                    source: "qrc:/resources/appicon.png"
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    mipmap: true
                 }
 
                 ColumnLayout {
@@ -602,7 +612,7 @@ Window {
                     }
                     Text {
                         visible: !root.compact
-                        text: "Qt 重构版 2.0.1"
+                        text: "Qt 重构版 2.0.2"
                         color: cSub
                         font.pixelSize: 11
                     }
@@ -2826,7 +2836,7 @@ Window {
 
             Text {
                 Layout.fillWidth: true
-                text: "版本 2.0.1 · Qt 重构版"
+                text: "版本 2.0.2 · Qt 重构版"
                 color: cSub
                 font.pixelSize: 10
             }
@@ -3314,6 +3324,42 @@ Window {
                 elide: Text.ElideRight
             }
 
+            // 下载进度
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 6
+                visible: root.updateState === 1 || root.updateState === 2
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 8
+                    radius: 4
+                    color: cTrack
+                    Rectangle {
+                        width: parent.width * Math.max(0, Math.min(100, root.updatePercent)) / 100
+                        height: parent.height
+                        radius: 4
+                        color: cAccent
+                        Behavior on width { NumberAnimation { duration: 120 } }
+                    }
+                }
+                Text {
+                    text: root.updateState === 1
+                          ? "正在下载安装包 " + root.updatePercent + "%"
+                          : "安装包已下载完成"
+                    color: cSub
+                    font.pixelSize: 11
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                visible: root.updateState === 2
+                text: "点击「立即安装」完成更新，安装后数据不会丢失"
+                color: cSub
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+            }
+
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 10
@@ -3325,7 +3371,10 @@ Window {
                     color: cAccent
                     Text {
                         anchors.centerIn: parent
-                        text: "前往下载"
+                        text: root.updateState === 1 ? "取消下载"
+                              : root.updateState === 2 ? "立即安装"
+                              : root.updateState === 3 ? "重新下载"
+                              : "立即更新"
                         color: "#ffffff"
                         font.pixelSize: 13
                     }
@@ -3333,9 +3382,17 @@ Window {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            AppSettings.openUrl(root.latestUrl);
-                            if (!root.forceUpdate)
-                                updatePopup.close();
+                            if (root.updateState === 1) {
+                                BiliClient.cancelUpdate();
+                                root.updateState = 0;
+                                root.updatePercent = 0;
+                            } else if (root.updateState === 2) {
+                                BiliClient.installUpdate();
+                            } else {
+                                root.updateState = 1;
+                                root.updatePercent = 0;
+                                BiliClient.downloadUpdate(root.latestUrl);
+                            }
                         }
                     }
                 }
@@ -3356,7 +3413,10 @@ Window {
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: updatePopup.close()
+                        onClicked: {
+                            BiliClient.cancelUpdate();
+                            updatePopup.close();
+                        }
                     }
                 }
             }

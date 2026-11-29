@@ -1,8 +1,12 @@
 #include "biliclient.h"
 
 #include <QCryptographicHash>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -13,6 +17,7 @@
 #include <QRandomGenerator>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUrlQuery>
 
@@ -279,7 +284,7 @@ void BiliClient::checkUpdate()
         }
         const bool forced = body.contains(QStringLiteral("[force]"))
                             || body.contains(QStringLiteral("[强制]"));
-        // 仅当远端版本高于当前 2.0.1 时提示
+        // 仅当远端版本高于当前 2.0.2 时提示
         auto parts = [](QString v) {
             v.remove(QLatin1Char('v'), Qt::CaseInsensitive).remove(QLatin1Char('V'));
             QList<int> out;
@@ -290,13 +295,135 @@ void BiliClient::checkUpdate()
             return out;
         };
         const QList<int> remote = parts(tag);
-        const QList<int> current = parts(QStringLiteral("2.0.1"));
+        const QList<int> current = parts(QStringLiteral("2.0.2"));
         if (remote <= current) {
             emit updateNone();
             return;
         }
         emit updateFound(tag, url, body.left(600), forced);
     });
+}
+
+void BiliClient::downloadUpdate(const QString &url)
+{
+    if (m_updateReply)
+        return;
+    if (url.isEmpty()) {
+        emit updateDownloadFailed(QStringLiteral("更新地址无效"));
+        return;
+    }
+
+    QString name = QUrl(url).fileName();
+#ifdef Q_OS_ANDROID
+    if (name.isEmpty() || !name.endsWith(QStringLiteral(".apk"), Qt::CaseInsensitive))
+        name = QStringLiteral("BiliDownloader-update.apk");
+#else
+    if (name.isEmpty() || !name.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
+        name = QStringLiteral("BiliDownloader-update-setup.exe");
+#endif
+
+    const QString dirPath = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
+                            + QStringLiteral("/updates");
+    QDir().mkpath(dirPath);
+    const QString target = dirPath + QLatin1Char('/') + name;
+    if (QFile::exists(target))
+        QFile::remove(target);
+
+    m_updateFile = new QFile(target, this);
+    if (!m_updateFile->open(QIODevice::WriteOnly)) {
+        m_updateFile->deleteLater();
+        m_updateFile = nullptr;
+        emit updateDownloadFailed(QStringLiteral("无法写入安装包，请检查存储空间"));
+        return;
+    }
+
+    m_updatePath.clear();
+    m_updatePercent = 0;
+    emit updateProgress(0);
+
+    QNetworkRequest req{QUrl(url)};
+    req.setRawHeader("User-Agent", userAgent().toUtf8());
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    m_updateReply = m_nam->get(req);
+    connect(m_updateReply, &QNetworkReply::readyRead, this, [this] {
+        if (m_updateFile && m_updateReply)
+            m_updateFile->write(m_updateReply->readAll());
+    });
+    connect(m_updateReply, &QNetworkReply::downloadProgress, this,
+            [this](qint64 received, qint64 total) {
+        if (total <= 0)
+            return;
+        const int p = int(received * 100 / total);
+        if (p != m_updatePercent) {
+            m_updatePercent = p;
+            emit updateProgress(p);
+        }
+    });
+    connect(m_updateReply, &QNetworkReply::finished, this, [this] {
+        QNetworkReply *reply = m_updateReply;
+        m_updateReply = nullptr;
+        const bool cancelled = reply && reply->error() == QNetworkReply::OperationCanceledError;
+        if (m_updateFile) {
+            if (!cancelled && reply && reply->bytesAvailable() > 0)
+                m_updateFile->write(reply->readAll());
+            m_updateFile->close();
+        }
+        const QString path = m_updateFile ? m_updateFile->fileName() : QString();
+        if (m_updateFile) {
+            m_updateFile->deleteLater();
+            m_updateFile = nullptr;
+        }
+        const bool ok = reply && reply->error() == QNetworkReply::NoError;
+        if (reply)
+            reply->deleteLater();
+
+        if (cancelled) {
+            m_updatePercent = 0;
+            if (!path.isEmpty())
+                QFile::remove(path);
+            emit updateProgress(0);
+            return;
+        }
+        if (!ok || path.isEmpty() || QFileInfo(path).size() < 4096) {
+            if (!path.isEmpty())
+                QFile::remove(path);
+            m_updatePercent = 0;
+            emit updateProgress(0);
+            emit updateDownloadFailed(QStringLiteral("更新包下载失败，请重试"));
+            return;
+        }
+        m_updatePath = path;
+        m_updatePercent = 100;
+        emit updateProgress(100);
+        emit updateReady(path);
+    });
+}
+
+void BiliClient::installUpdate()
+{
+    if (m_updatePath.isEmpty())
+        return;
+#ifdef Q_OS_ANDROID
+    AndroidUtils::installApk(m_updatePath);
+#else
+    QDesktopServices::openUrl(QUrl::fromLocalFile(m_updatePath));
+#endif
+}
+
+void BiliClient::cancelUpdate()
+{
+    if (m_updateReply) {
+        m_updateReply->abort();
+        return;
+    }
+    if (!m_updatePath.isEmpty()) {
+        QFile::remove(m_updatePath);
+        m_updatePath.clear();
+        m_updatePercent = 0;
+        emit updateProgress(0);
+    }
 }
 
 void BiliClient::parseNow(const QString &text)

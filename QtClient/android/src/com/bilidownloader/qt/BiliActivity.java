@@ -53,6 +53,29 @@ public class BiliActivity extends QtActivity {
         super.onDestroy();
     }
 
+    /** 用系统安装器安装已下载的 APK，返回是否成功拉起 */
+    public static boolean installApk(String path) {
+        BiliActivity activity = sInstance;
+        if (activity == null)
+            return false;
+        try {
+            File file = new File(path);
+            if (!file.exists())
+                return false;
+            Uri uri = androidx.core.content.FileProvider.getUriForFile(activity,
+                    activity.getPackageName() + ".qtprovider", file);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+            return true;
+        } catch (Exception e) {
+            log("installApk failed: " + e);
+            return false;
+        }
+    }
+
     /** 跳到系统「后台耗电/电池优化」设置，逐级回退以适配国产 ROM。 */
     public static void openBatterySettings() {
         final Activity activity = sInstance;

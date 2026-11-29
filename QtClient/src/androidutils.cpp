@@ -491,6 +491,20 @@ bool AndroidUtils::playVideo(const QString &filePath)
     return ok;
 }
 
+bool AndroidUtils::installApk(const QString &filePath)
+{
+    QJniEnvironment env;
+    QJniObject path = QJniObject::fromString(filePath);
+    jboolean ok = QJniObject::callStaticMethod<jboolean>(
+        "com/bilidownloader/qt/BiliActivity",
+        "installApk", "(Ljava/lang/String;)Z", path.object<jstring>());
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return ok;
+}
+
 void AndroidUtils::openUrl(const QString &urlText)
 {
     QJniObject context = QNativeInterface::QAndroidApplication::context();
