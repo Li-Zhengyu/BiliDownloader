@@ -60,9 +60,9 @@ public:
     /// 启动已下载的安装包（Android 调系统安装器，桌面端运行安装程序）
     Q_INVOKABLE void installUpdate();
     Q_INVOKABLE void cancelUpdate();
-    bool updateDownloading() const { return m_updateReply != nullptr; }
-    bool updateReady() const { return !m_updatePath.isEmpty(); }
-    int updatePercent() const { return m_updatePercent; }
+    Q_INVOKABLE bool isUpdateDownloading() const { return m_updateReply != nullptr; }
+    Q_INVOKABLE bool isUpdateReady() const { return !m_updatePath.isEmpty(); }
+    Q_INVOKABLE int currentUpdatePercent() const { return m_updatePercent; }
     /// 立即检查系统分享内容（Android），也会由定时器周期调用
     Q_INVOKABLE void checkShareText();
     /// 取出待处理的分享文本（Android，无则返回空串）

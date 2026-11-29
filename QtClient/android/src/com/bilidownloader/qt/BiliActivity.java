@@ -69,6 +69,7 @@ public class BiliActivity extends QtActivity {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                     | Intent.FLAG_ACTIVITY_NEW_TASK);
             activity.startActivity(intent);
+            log("installApk ok: " + path);
             return true;
         } catch (Exception e) {
             log("installApk failed: " + e);
