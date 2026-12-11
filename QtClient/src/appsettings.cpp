@@ -1,5 +1,7 @@
 #include "appsettings.h"
 
+#include "appversion.h"
+
 #include <QDesktopServices>
 #include <QDir>
 #include <QGuiApplication>
@@ -42,6 +44,7 @@ AppSettings::AppSettings(QObject *parent)
     m_themeMode = qBound(0, s.value(QStringLiteral("themeMode"), 1).toInt(), 2);
     m_guideDone = s.value(QStringLiteral("guideDone"), false).toBool();
     m_tourDone = s.value(QStringLiteral("tourDone"), false).toBool();
+    m_floatWindow = s.value(QStringLiteral("floatWindow"), false).toBool();
     m_windowWidth = s.value(QStringLiteral("windowWidth"), 0).toInt();
     m_windowHeight = s.value(QStringLiteral("windowHeight"), 0).toInt();
     m_lastSessionJson = s.value(QStringLiteral("lastSession")).toString();
@@ -51,6 +54,11 @@ AppSettings *AppSettings::instance()
 {
     static AppSettings inst;
     return &inst;
+}
+
+QString AppSettings::appVersion() const
+{
+    return QStringLiteral(BILI_APP_VERSION);
 }
 
 void AppSettings::setOutputDir(const QString &dir)
@@ -137,6 +145,34 @@ void AppSettings::setTourDone(bool done)
     m_tourDone = done;
     settings().setValue(QStringLiteral("tourDone"), done);
     emit tourDoneChanged();
+}
+
+void AppSettings::setFloatWindow(bool on)
+{
+    if (on == m_floatWindow)
+        return;
+    m_floatWindow = on;
+    settings().setValue(QStringLiteral("floatWindow"), on);
+    emit floatWindowChanged();
+#ifdef Q_OS_ANDROID
+    AndroidUtils::setFloatWindowEnabled(on);
+#endif
+}
+
+bool AppSettings::canShowFloatWindow() const
+{
+#if defined(Q_OS_ANDROID)
+    return AndroidUtils::canDrawOverlays();
+#else
+    return false;
+#endif
+}
+
+void AppSettings::requestFloatWindowPermission() const
+{
+#if defined(Q_OS_ANDROID)
+    AndroidUtils::requestOverlayPermission();
+#endif
 }
 
 void AppSettings::saveWindowSize(int w, int h)

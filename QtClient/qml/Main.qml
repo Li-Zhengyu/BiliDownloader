@@ -167,6 +167,8 @@ Window {
     property string latestUrl: ""
     property string latestNotes: ""
     property bool forceUpdate: false
+    /// 本次更新是否带可直接下载的安装包（否则只能打开发布页）
+    property bool updateHasInstaller: true
     // 更新状态：0 未开始 1 下载中 2 待安装 3 下载失败
     property int updateState: 0
     property int updatePercent: 0
@@ -479,9 +481,13 @@ Window {
             root.latestUrl = url;
             root.latestNotes = notes;
             root.forceUpdate = forced;
+            root.updateHasInstaller = BiliClient.updateHasInstaller();
             root.updateState = BiliClient.isUpdateReady() ? 2 : 0;
             root.updatePercent = BiliClient.isUpdateReady() ? 100 : 0;
             updatePopup.open();
+            // 静默下载已自动开始，这里只在「仍在下载」时把状态切过去
+            if (root.updateHasInstaller && BiliClient.isUpdateDownloading())
+                root.updateState = 1;
         }
         function onUpdateNone() { root.toast("当前已是最新版本"); }
         function onUpdateFailed(message) { root.toast(message); }
@@ -497,6 +503,11 @@ Window {
         function onUpdateDownloadFailed(message) {
             root.updateState = 3;
             root.toast(message);
+        }
+        function onUpdateInstallFailed(path) {
+            // 安装包还在，只是没拉起安装器：提示路径并保持「立即安装」可重试
+            root.updateState = 2;
+            root.toast("无法拉起安装器，请手动安装：" + path);
         }
     }
 
@@ -616,7 +627,7 @@ Window {
                     }
                     Text {
                         visible: !root.compact
-                        text: "Qt 重构版 2.0.2"
+                        text: "Qt 重构版 " + AppSettings.appVersion
                         color: cSub
                         font.pixelSize: 11
                     }
@@ -1637,7 +1648,17 @@ Window {
     // ================= 任务队列 =================
     Popup {
         id: taskPopup
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         property int filter: 0 // 0 全部 1 下载中 2 已结束
         readonly property int filteredCount: filter === 0 ? DownloadManager.taskCount
                                             : filter === 1 ? (DownloadManager.activeCount + DownloadManager.pausedCount)
@@ -1684,12 +1705,15 @@ Window {
                 Text {
                     visible: DownloadManager.pausedCount > 0
                     text: "继续全部"
-                    color: cSub
+                    color: cAccent
                     font.pixelSize: 12
                     MouseArea {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: DownloadManager.resumeAll()
+                        onClicked: {
+                            DownloadManager.resumeAll();
+                            root.toast("已继续 " + DownloadManager.pausedCount + " 个暂停任务");
+                        }
                     }
                 }
 
@@ -1850,10 +1874,33 @@ Window {
                 }
 
                 add: Transition {
-                    NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 160 }
+                    ParallelAnimation {
+                        NumberAnimation {
+                            property: "opacity"; from: 0; to: 1
+                            duration: 200; easing.type: Easing.OutCubic
+                        }
+                        NumberAnimation {
+                            property: "x"; from: 18; to: 0
+                            duration: 240; easing.type: Easing.OutCubic
+                        }
+                    }
                 }
                 remove: Transition {
-                    NumberAnimation { property: "opacity"; to: 0; duration: 120 }
+                    ParallelAnimation {
+                        NumberAnimation {
+                            property: "opacity"; to: 0
+                            duration: 150; easing.type: Easing.InCubic
+                        }
+                        NumberAnimation {
+                            property: "x"; to: 26
+                            duration: 170; easing.type: Easing.InCubic
+                        }
+                    }
+                }
+                displaced: Transition {
+                    NumberAnimation {
+                        property: "y"; duration: 180; easing.type: Easing.OutCubic
+                    }
                 }
 
                 delegate: Item {
@@ -1864,9 +1911,11 @@ Window {
                     readonly property bool shown: filtered && !collapsed
                     width: ListView.view.width
                     height: shown ? 82 : 0
+                    opacity: shown ? 1 : 0
                     visible: shown
 
-                    Behavior on height { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+                    Behavior on height { NumberAnimation { duration: 160; easing.type: Easing.OutCubic } }
+                    Behavior on opacity { NumberAnimation { duration: 140 } }
 
                     Rectangle {
                         width: parent.width
@@ -1910,6 +1959,13 @@ Window {
                                 height: parent.height
                                 radius: parent.radius
                                 color: taskState === 2 ? "#69d08a" : cAccent
+
+                                Behavior on width {
+                                    NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                                }
+                                Behavior on color {
+                                    ColorAnimation { duration: 200 }
+                                }
                             }
                         }
 
@@ -2020,7 +2076,17 @@ Window {
     // ================= 登录 =================
     Popup {
         id: loginPopup
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         width: Math.min(root.width - 40, 440)
         height: loginCol.implicitHeight + 40
         anchors.centerIn: parent
@@ -2267,7 +2333,17 @@ Window {
     Popup {
         id: previewPopup
         property int pageIndex: 0
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 120 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 130; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         width: Math.min(root.width - 48, 380)
         anchors.centerIn: parent
         modal: true
@@ -2760,12 +2836,105 @@ Window {
                 }
             }
 
+            Text {
+                Layout.fillWidth: true
+                visible: root.isAndroid
+                text: "下载浮窗"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                visible: root.isAndroid
+                Layout.preferredHeight: floatWindowCol.implicitHeight + 24
+                radius: 10
+                color: cInput
+                border.color: AppSettings.floatWindow ? cAccent : cBorder
+
+                ColumnLayout {
+                    id: floatWindowCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    spacing: 7
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "下载进度小窗"
+                            color: cText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Rectangle {
+                            width: 52
+                            height: 28
+                            radius: 14
+                            color: AppSettings.floatWindow ? cAccent : cChip
+                            border.color: AppSettings.floatWindow ? cAccent : cBorder
+                            Text {
+                                anchors.centerIn: parent
+                                text: AppSettings.floatWindow ? "已开" : "关闭"
+                                color: AppSettings.floatWindow ? "#ffffff" : cSub
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (!AppSettings.floatWindow) {
+                                        if (!AppSettings.canShowFloatWindow()) {
+                                            AppSettings.requestFloatWindowPermission();
+                                            root.toast("请允许「显示在其他应用上层」，返回后再打开开关");
+                                            return;
+                                        }
+                                    }
+                                    AppSettings.floatWindow = !AppSettings.floatWindow;
+                                    root.toast(AppSettings.floatWindow
+                                               ? "已开启下载浮窗，切到后台也能看进度"
+                                               : "已关闭下载浮窗");
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: AppSettings.canShowFloatWindow()
+                              ? "在屏幕上方浮动显示下载进度，可拖动、点一下回到应用。"
+                              : "需要「显示在其他应用上层」权限，点开关会跳转系统设置申请。"
+                        color: AppSettings.canShowFloatWindow() ? cSub : "#e9a23b"
+                        font.pixelSize: 10
+                        lineHeight: 1.3
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
             Timer {
                 id: batteryRefreshTimer
                 interval: 2000
                 repeat: true
                 running: root.isAndroid && settingsPopup.opened
                 onTriggered: root.refreshBatteryState()
+            }
+
+            Timer {
+                id: floatRefreshTimer
+                interval: 1500
+                repeat: true
+                running: root.isAndroid && settingsPopup.opened
+                onTriggered: {
+                    // 从系统授权页返回后刷新开关可用性
+                    if (AppSettings.floatWindow && !AppSettings.canShowFloatWindow())
+                        AppSettings.floatWindow = false;
+                }
             }
 
             Text {
@@ -2840,7 +3009,7 @@ Window {
 
             Text {
                 Layout.fillWidth: true
-                text: "版本 2.0.2 · Qt 重构版"
+                text: "版本 " + AppSettings.appVersion + " · Qt 重构版"
                 color: cSub
                 font.pixelSize: 10
             }
@@ -2851,7 +3020,17 @@ Window {
     // ================= 使用教程 =================
     Popup {
         id: tutorialPopup
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         width: Math.min(root.width - 40, 460)
         height: Math.min(tutorialCol.implicitHeight + 40, root.height - 40)
         anchors.centerIn: parent
@@ -3247,6 +3426,8 @@ Window {
                           + "· 预览中点封面可看大图；「下载此P」不用返回列表勾选\n"
                           + "· 下载中通知栏显示进度，完成后点「播放」直接观看\n"
                           + "· 设置 → 后台保活：允许高耗电，避免切回应用时被系统重启\n"
+                          + "· 设置 → 下载浮窗：切到后台也能浮动查看进度，可拖动、点一下回应用\n"
+                          + "· 进程被系统清理后重新打开，未下完的任务会恢复成「已暂停」，点「任务 → 继续全部」接着下\n"
                           + "· 支持带标题的分享文本，会自动识别其中的链接"
                 }
 
@@ -3287,7 +3468,17 @@ Window {
     // ================= 更新 =================
     Popup {
         id: updatePopup
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         width: Math.min(root.width - 40, 440)
         anchors.centerIn: parent
         modal: true
@@ -3348,8 +3539,8 @@ Window {
                 }
                 Text {
                     text: root.updateState === 1
-                          ? "正在下载安装包 " + root.updatePercent + "%"
-                          : "安装包已下载完成"
+                          ? "正在后台下载安装包 " + root.updatePercent + "%"
+                          : "安装包已准备好，点「立即安装」即可"
                     color: cSub
                     font.pixelSize: 11
                 }
@@ -3375,10 +3566,11 @@ Window {
                     color: cAccent
                     Text {
                         anchors.centerIn: parent
-                        text: root.updateState === 1 ? "取消下载"
+                        text: !root.updateHasInstaller ? "打开发布页"
+                              : root.updateState === 1 ? "取消下载"
                               : root.updateState === 2 ? "立即安装"
                               : root.updateState === 3 ? "重新下载"
-                              : "立即更新"
+                              : "立即下载"
                         color: "#ffffff"
                         font.pixelSize: 13
                     }
@@ -3386,6 +3578,10 @@ Window {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
+                            if (!root.updateHasInstaller) {
+                                AppSettings.openUrl(root.latestUrl);
+                                return;
+                            }
                             if (root.updateState === 1) {
                                 BiliClient.cancelUpdate();
                                 root.updateState = 0;
@@ -3418,7 +3614,8 @@ Window {
                         anchors.fill: parent
                         cursorShape: Qt.PointingHandCursor
                         onClicked: {
-                            BiliClient.cancelUpdate();
+                            // 只关弹窗：下载中的继续下，已下好的安装包留着下次直接用
+                            BiliClient.dismissUpdate();
                             updatePopup.close();
                         }
                     }
@@ -3430,7 +3627,17 @@ Window {
     // ================= 首启引导 =================
     Popup {
         id: guidePopup
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 140 } }
+        enter: Transition {
+            NumberAnimation {
+                property: "opacity"; from: 0; to: 1; duration: 150; easing.type: Easing.OutCubic
+            }
+        }
+        exit: Transition {
+            NumberAnimation {
+                property: "opacity"; to: 0
+                duration: 110; easing.type: Easing.InCubic
+            }
+        }
         width: Math.min(root.width - 40, 440)
         anchors.centerIn: parent
         modal: true
@@ -3618,6 +3825,14 @@ Window {
         else if (!root.restoreSession())
             Qt.callLater(root.checkClipboard);
         BiliClient.startShareWatch();
+        // 上次没下完的任务：恢复成「已暂停」，提示用户手动继续，避免开机即抢带宽
+        if (DownloadManager.restoredCount > 0) {
+            Qt.callLater(function () {
+                root.toast("已恢复 " + DownloadManager.restoredCount + " 个未完成任务，点「任务」查看");
+            });
+        }
+        // 静默检查更新：有更新才弹窗，失败不打扰
+        Qt.callLater(function () { BiliClient.checkUpdateSilently(); });
         root.refreshGroupStats();
         root.refreshBatteryState();
         AppSettings.setAppVisible(root.active);

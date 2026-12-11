@@ -55,14 +55,22 @@ public:
     Q_INVOKABLE void logout();
     Q_INVOKABLE void refreshLogin();
     Q_INVOKABLE void checkUpdate();
+    /// 静默检查更新：仅当发现新版本时才提示，启动时调用
+    Q_INVOKABLE void checkUpdateSilently();
     /// 应用内下载更新安装包（Android 下载 APK，Windows 下载安装程序）
     Q_INVOKABLE void downloadUpdate(const QString &url);
     /// 启动已下载的安装包（Android 调系统安装器，桌面端运行安装程序）
     Q_INVOKABLE void installUpdate();
     Q_INVOKABLE void cancelUpdate();
+    /// 稍后再说：只关掉弹窗，已下载好的安装包保留，下次可直接安装
+    Q_INVOKABLE void dismissUpdate();
     Q_INVOKABLE bool isUpdateDownloading() const { return m_updateReply != nullptr; }
     Q_INVOKABLE bool isUpdateReady() const { return !m_updatePath.isEmpty(); }
     Q_INVOKABLE int currentUpdatePercent() const { return m_updatePercent; }
+    /// 找到的更新是否带可直接下载的安装包（否则只能打开发布页）
+    Q_INVOKABLE bool updateHasInstaller() const { return m_updateHasInstaller; }
+    /// 桌面端运行安装程序前退出自身，避免文件占用导致安装失败
+    Q_INVOKABLE void quitForUpdate();
     /// 立即检查系统分享内容（Android），也会由定时器周期调用
     Q_INVOKABLE void checkShareText();
     /// 取出待处理的分享文本（Android，无则返回空串）
@@ -93,6 +101,8 @@ signals:
     /// 更新包已下载完成，path 为本地安装包路径
     void updateReady(const QString &path);
     void updateDownloadFailed(const QString &message);
+    /// 安装包已下载好，但拉起系统安装器失败（安装包仍然保留）
+    void updateInstallFailed(const QString &message);
     /// 系统「分享到应用」传入的文本（仅 Android）
     void sharedText(const QString &text);
 
@@ -140,8 +150,18 @@ private:
     QString m_qrImage;
     QString m_qrStatus;
 
+    void checkUpdateImpl();
+
     QNetworkReply *m_updateReply = nullptr;
     QFile *m_updateFile = nullptr;
     QString m_updatePath;
     int m_updatePercent = 0;
+    /// 静默检查中：失败不提示
+    bool m_silentCheck = false;
+    /// 当前 Release 是否带可直接下载的安装包
+    bool m_updateHasInstaller = false;
+    /// 当前 Release 是否要求强制更新
+    bool m_updateForced = false;
+    /// 当前 Release 的版本号
+    QString m_updateVersion;
 };

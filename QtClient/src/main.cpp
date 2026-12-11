@@ -11,6 +11,7 @@
 #include <qqml.h>
 
 #include "appsettings.h"
+#include "appversion.h"
 #include "biliclient.h"
 #include "downloadmanager.h"
 
@@ -48,7 +49,7 @@ int main(int argc, char *argv[])
     app.setApplicationName(QStringLiteral("BiliDownloader"));
     app.setApplicationDisplayName(QStringLiteral("B站下载器"));
     app.setOrganizationName(QStringLiteral("BiliDownloader"));
-    app.setApplicationVersion(QStringLiteral("2.0.2"));
+    app.setApplicationVersion(QStringLiteral(BILI_APP_VERSION));
 
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 

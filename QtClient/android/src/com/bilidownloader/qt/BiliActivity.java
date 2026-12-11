@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -38,10 +39,13 @@ public class BiliActivity extends QtActivity {
 
     private static volatile String pendingSharedText = null;
     private static volatile BiliActivity sInstance = null;
+    /// 应用级 Context：后台（Activity 不存在）时也能用，供通知/悬浮窗取用
+    private static volatile Context sAppContext = null;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
         sInstance = this;
+        sAppContext = getApplicationContext();
         capture(getIntent());
         super.onCreate(savedInstanceState);
     }
@@ -431,6 +435,76 @@ public class BiliActivity extends QtActivity {
         if (text != null && !text.isEmpty())
             log("take -> " + text);
         return (text == null || text.isEmpty()) ? null : text;
+    }
+
+    /** 当前 Context（Qt 应用级），Activity 未就绪时也能用 */
+    private static Context appContext() {
+        Context ctx = sAppContext;
+        if (ctx == null && sInstance != null)
+            ctx = sInstance.getApplicationContext();
+        return ctx;
+    }
+
+    /** 供 Service 等其他组件注入 Context，保证后台也有可用上下文 */
+    static void setAppContext(Context context) {
+        if (context != null)
+            sAppContext = context.getApplicationContext();
+    }
+
+    /** 是否已获得「悬浮窗 / 显示在其他应用上层」权限 */
+    public static boolean canDrawOverlays() {
+        try {
+            if (Build.VERSION.SDK_INT < 23)
+                return true;
+            return Settings.canDrawOverlays(appContext());
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    /** 申请悬浮窗权限：跳系统授权页，返回后由 Qt 侧重新读取状态 */
+    public static void requestOverlayPermission() {
+        final Activity activity = sInstance;
+        if (activity == null)
+            return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Intent i = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + activity.getPackageName()));
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.startActivity(i);
+                } catch (Throwable t) {
+                    log("overlay: request failed " + t);
+                }
+            }
+        });
+    }
+
+    /** 开关下载悬浮进度窗 */
+    public static void setFloatWindowEnabled(boolean enabled) {
+        try {
+            BiliFloatWindow.get(appContext()).setEnabled(enabled);
+            if (!enabled)
+                BiliFloatWindow.get(appContext()).update(false, 0, 0, 0);
+            log("float enabled=" + enabled);
+        } catch (Throwable t) {
+            log("float toggle failed " + t);
+        }
+    }
+
+    /** 推送下载进度到悬浮窗 */
+    public static void updateFloatWindow(boolean downloading, int percent,
+                                        int activeCount, int taskCount) {
+        try {
+            BiliFloatWindow.get(appContext()).update(downloading, percent, activeCount, taskCount);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    static void logFloat(String message) {
+        log("float: " + message);
     }
 
     private static void log(String message) {

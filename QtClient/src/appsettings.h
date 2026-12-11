@@ -7,6 +7,8 @@
 class AppSettings : public QObject
 {
     Q_OBJECT
+    /// 应用版本号（由 CMake 生成，单一来源）
+    Q_PROPERTY(QString appVersion READ appVersion CONSTANT)
     Q_PROPERTY(QString outputDir READ outputDir WRITE setOutputDir NOTIFY outputDirChanged)
     Q_PROPERTY(QString displayOutputDir READ displayOutputDir NOTIFY outputDirChanged)
     Q_PROPERTY(int quality READ quality WRITE setQuality NOTIFY qualityChanged)
@@ -18,6 +20,8 @@ class AppSettings : public QObject
     Q_PROPERTY(int themeMode READ themeMode WRITE setThemeMode NOTIFY themeModeChanged)
     Q_PROPERTY(bool guideDone READ guideDone WRITE setGuideDone NOTIFY guideDoneChanged)
     Q_PROPERTY(bool tourDone READ tourDone WRITE setTourDone NOTIFY tourDoneChanged)
+    /// 下载悬浮进度窗开关（仅 Android 生效）
+    Q_PROPERTY(bool floatWindow READ floatWindow WRITE setFloatWindow NOTIFY floatWindowChanged)
     Q_PROPERTY(int windowWidth READ windowWidth NOTIFY windowSizeChanged)
     Q_PROPERTY(int windowHeight READ windowHeight NOTIFY windowSizeChanged)
     Q_PROPERTY(QString lastSessionJson READ lastSessionJson WRITE setLastSessionJson
@@ -25,6 +29,8 @@ class AppSettings : public QObject
 
 public:
     static AppSettings *instance();
+
+    QString appVersion() const;
 
     QString outputDir() const { return m_outputDir; }
     void setOutputDir(const QString &dir);
@@ -60,6 +66,16 @@ public:
     /// 是否已完成新手分步引导
     bool tourDone() const { return m_tourDone; }
     void setTourDone(bool done);
+
+    /// 下载悬浮进度窗开关
+    bool floatWindow() const { return m_floatWindow; }
+    void setFloatWindow(bool on);
+
+    /// 是否已获得悬浮窗权限（非 Android 恒为 false）
+    Q_INVOKABLE bool canShowFloatWindow() const;
+
+    /// 申请悬浮窗权限（跳系统授权页）
+    Q_INVOKABLE void requestFloatWindowPermission() const;
 
     /// 上次窗口尺寸（0 表示未保存过）
     int windowWidth() const { return m_windowWidth; }
@@ -99,6 +115,7 @@ signals:
     void themeModeChanged();
     void guideDoneChanged();
     void tourDoneChanged();
+    void floatWindowChanged();
     void windowSizeChanged();
     void lastSessionJsonChanged();
 
@@ -114,6 +131,7 @@ private:
     int m_themeMode = 1;
     bool m_guideDone = false;
     bool m_tourDone = false;
+    bool m_floatWindow = false;
     int m_windowWidth = 0;
     int m_windowHeight = 0;
     QString m_lastSessionJson;

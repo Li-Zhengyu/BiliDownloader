@@ -71,6 +71,14 @@ public:
     Q_INVOKABLE void removeTask(int row);
     Q_INVOKABLE void playTask(int row);
     Q_INVOKABLE void clearFinished();
+    /// 重启后恢复上次未完成的队列（等待 / 暂停 / 下载中的任务）
+    Q_INVOKABLE bool restoreQueue();
+    /// 是否有可恢复的未完成任务（供 QML 决定是否提示）
+    Q_INVOKABLE bool hasRestorableTasks() const;
+    /// 恢复后统计到的任务数（用于提示文案）
+    Q_INVOKABLE int restorableCount() const;
+    /// 本次启动实际恢复的任务数（0 表示没有恢复）
+    Q_INVOKABLE int restoredCount() const { return m_restoredCount; }
     /// 重试所有失败任务
     Q_INVOKABLE void retryFailed();
     Q_INVOKABLE QString localOutputDir() const;
@@ -88,6 +96,9 @@ signals:
 private:
     void restoreHistory();
     void persistHistory();
+    /// 持久化未完成任务快照（包含当前进度与步骤）
+    void persistQueue();
+    void clearPersistedQueue();
     struct Task {
         QString id;
         QString bvid;
@@ -143,5 +154,7 @@ private:
     QHash<QString, QNetworkReply *> m_replies;
     QHash<QString, QProcess *> m_processes;
     int m_sequence = 0;
+    /// 本次启动从快照恢复的任务数
+    int m_restoredCount = 0;
     qint64 m_lastNotifTick = 0;
 };

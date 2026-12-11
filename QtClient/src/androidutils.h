@@ -52,4 +52,16 @@ void requestStoragePermission();
 /// 当前应用是否已允许忽略电池优化（后台保活）
 bool isBatteryOptimizationIgnored();
 
+/// 是否已获得悬浮窗（显示在其他应用上层）权限
+bool canDrawOverlays();
+
+/// 申请悬浮窗权限（跳系统授权页）
+void requestOverlayPermission();
+
+/// 开关下载悬浮进度窗（需先有悬浮窗权限）
+void setFloatWindowEnabled(bool enabled);
+
+/// 推送下载进度到悬浮窗（downloading 为 false 时自动隐藏）
+void updateFloatWindow(bool downloading, int percent, int activeCount, int taskCount);
+
 } // namespace AndroidUtils

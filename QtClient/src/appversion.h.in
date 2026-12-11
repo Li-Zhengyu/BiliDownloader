@@ -1,0 +1,5 @@
+#pragma once
+
+// 由 CMake 从 CMakeLists.txt 的 project(VERSION ...) 生成，请勿手工修改
+#define BILI_APP_VERSION "@PROJECT_VERSION@"
+#define BILI_APP_VERSION_CODE @BILI_VERSION_CODE@

@@ -611,4 +611,44 @@ QString AndroidUtils::publishToDownloads(const QString &localFile, const QString
     return {};
 }
 
+bool AndroidUtils::canDrawOverlays()
+{
+    QJniEnvironment env;
+    const jboolean ok = QJniObject::callStaticMethod<jboolean>(
+        "com/bilidownloader/qt/BiliActivity", "canDrawOverlays", "()Z");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return ok;
+}
+
+void AndroidUtils::requestOverlayPermission()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "requestOverlayPermission", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+void AndroidUtils::setFloatWindowEnabled(bool enabled)
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "setFloatWindowEnabled", "(Z)V", jboolean(enabled));
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+void AndroidUtils::updateFloatWindow(bool downloading, int percent, int activeCount, int taskCount)
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "updateFloatWindow", "(ZIII)V", jboolean(downloading),
+                                       jint(percent), jint(activeCount), jint(taskCount));
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 #endif // Q_OS_ANDROID

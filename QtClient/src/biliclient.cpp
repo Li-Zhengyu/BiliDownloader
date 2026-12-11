@@ -1,5 +1,7 @@
 #include "biliclient.h"
 
+#include "appversion.h"
+
 #include <QCryptographicHash>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -15,6 +17,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRandomGenerator>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
@@ -278,27 +281,42 @@ void BiliClient::parse(const QString &input)
 
 void BiliClient::checkUpdate()
 {
+    m_silentCheck = false;
+    checkUpdateImpl();
+}
+
+void BiliClient::checkUpdateSilently()
+{
+    m_silentCheck = true;
+    checkUpdateImpl();
+}
+
+void BiliClient::checkUpdateImpl()
+{
+    const bool silent = m_silentCheck;
     QNetworkRequest req(QUrl(QStringLiteral("https://api.github.com/repos/Li-Zhengyu/BiliDownloader/releases/latest")));
     req.setRawHeader("User-Agent", userAgent().toUtf8());
     req.setRawHeader("Accept", "application/vnd.github+json");
     QNetworkReply *reply = m_nam->get(req);
-    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, silent] {
         reply->deleteLater();
         if (reply->error() != QNetworkReply::NoError) {
-            emit updateFailed(QStringLiteral("检查更新失败：%1").arg(reply->errorString()));
+            // 静默检查失败不打扰用户
+            if (!silent)
+                emit updateFailed(QStringLiteral("检查更新失败：%1").arg(reply->errorString()));
             return;
         }
         const QJsonObject root = QJsonDocument::fromJson(reply->readAll()).object();
         const QString tag = root.value(QStringLiteral("tag_name")).toString();
-        const QString url = root.value(QStringLiteral("html_url")).toString();
+        const QString htmlUrl = root.value(QStringLiteral("html_url")).toString();
         const QString body = root.value(QStringLiteral("body")).toString();
         if (tag.isEmpty()) {
-            emit updateFailed(QStringLiteral("检查更新失败：返回数据异常"));
+            if (!silent)
+                emit updateFailed(QStringLiteral("检查更新失败：返回数据异常"));
             return;
         }
         const bool forced = body.contains(QStringLiteral("[force]"))
                             || body.contains(QStringLiteral("[强制]"));
-        // 仅当远端版本高于当前 2.0.2 时提示
         auto parts = [](QString v) {
             v.remove(QLatin1Char('v'), Qt::CaseInsensitive).remove(QLatin1Char('V'));
             QList<int> out;
@@ -309,30 +327,51 @@ void BiliClient::checkUpdate()
             return out;
         };
         const QList<int> remote = parts(tag);
-        const QList<int> current = parts(QStringLiteral("2.0.2"));
+        const QList<int> current = parts(QStringLiteral(BILI_APP_VERSION));
         if (remote <= current) {
             emit updateNone();
             return;
         }
-        // 从 Release 附件里挑出安装包（Android 取 .apk，桌面端取 .exe）
+
+        // 从 Release 附件里挑出安装包：优先匹配平台专属命名，其次任意同名后缀
         QString downloadUrl;
-#ifdef Q_OS_ANDROID
-        const QString assetSuffix = QStringLiteral(".apk");
-#else
-        const QString assetSuffix = QStringLiteral(".exe");
-#endif
+        int bestScore = -1;
         const QJsonArray assets = root.value(QStringLiteral("assets")).toArray();
         for (const QJsonValue &value : assets) {
             const QJsonObject asset = value.toObject();
+            const QString name = asset.value(QStringLiteral("name")).toString();
             const QString dl = asset.value(QStringLiteral("browser_download_url")).toString();
-            if (!dl.isEmpty() && dl.endsWith(assetSuffix, Qt::CaseInsensitive)) {
+            if (dl.isEmpty())
+                continue;
+            int score = -1;
+#ifdef Q_OS_ANDROID
+            if (name.endsWith(QStringLiteral(".apk"), Qt::CaseInsensitive))
+                score = name.contains(QStringLiteral("arm64"), Qt::CaseInsensitive) ? 3 : 2;
+#else
+            if (name.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive))
+                score = name.contains(QStringLiteral("setup"), Qt::CaseInsensitive) ? 3 : 2;
+#endif
+            if (score > bestScore) {
+                bestScore = score;
                 downloadUrl = dl;
-                break;
             }
         }
-        if (downloadUrl.isEmpty())
-            downloadUrl = url;
-        emit updateFound(tag, downloadUrl, body.left(600), forced);
+
+        m_updateVersion = tag;
+        m_updateForced = forced;
+        m_updateHasInstaller = bestScore > 0;
+        // 没有安装包附件时退回发布页：QML 会改为「打开发布页」而不是下载
+        emit updateFound(tag, m_updateHasInstaller ? downloadUrl : htmlUrl,
+                         body.left(900), forced);
+
+        // 有安装包就在后台静默下载，下载完成后再由用户点一次「立即安装」
+        if (m_updateHasInstaller) {
+            QTimer::singleShot(1200, this, [this, downloadUrl] {
+                if (!m_updatePath.isEmpty() || m_updateReply)
+                    return;
+                downloadUpdate(downloadUrl);
+            });
+        }
     });
 }
 
@@ -438,10 +477,27 @@ void BiliClient::installUpdate()
     if (m_updatePath.isEmpty())
         return;
 #ifdef Q_OS_ANDROID
-    AndroidUtils::installApk(m_updatePath);
+    // 系统安装器会自行接手，应用不需要退出（安装完成后进程会被替换）
+    if (!AndroidUtils::installApk(m_updatePath))
+        emit updateInstallFailed(m_updatePath);
 #else
-    QDesktopServices::openUrl(QUrl::fromLocalFile(m_updatePath));
+    // 桌面端：安装程序需要覆盖 exe，先退出自身再运行
+    const QString installer = m_updatePath;
+    QProcess::startDetached(installer, {});
+    quitForUpdate();
 #endif
+}
+
+void BiliClient::quitForUpdate()
+{
+#ifndef Q_OS_ANDROID
+    QTimer::singleShot(120, qApp, &QCoreApplication::quit);
+#endif
+}
+
+void BiliClient::dismissUpdate()
+{
+    // 下载中的任务不打断，让它在后台继续；已完成的安装包保留待用
 }
 
 void BiliClient::cancelUpdate()
@@ -450,12 +506,13 @@ void BiliClient::cancelUpdate()
         m_updateReply->abort();
         return;
     }
+    // 仅清理「下载失败 / 半成品」；已校验完成的安装包保留，方便用户稍后安装
     if (!m_updatePath.isEmpty()) {
         QFile::remove(m_updatePath);
         m_updatePath.clear();
-        m_updatePercent = 0;
-        emit updateProgress(0);
     }
+    m_updatePercent = 0;
+    emit updateProgress(0);
 }
 
 void BiliClient::parseNow(const QString &text)

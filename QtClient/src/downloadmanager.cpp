@@ -102,12 +102,17 @@ DownloadManager::DownloadManager(QObject *parent)
     , m_nam(new QNetworkAccessManager(this))
 {
     restoreHistory();
+    restoreQueue();
 #ifdef Q_OS_ANDROID
     // Android 10 及以下写公共下载目录需要存储权限，首次启动时申请
     AndroidUtils::requestStoragePermission();
 #endif
     // 任务数量变化时同步后台常驻服务
     connect(this, &DownloadManager::countsChanged, this, [this] { updateNotification(); });
+#ifdef Q_OS_ANDROID
+    // 开关状态持久化在 AppSettings，启动时同步给 Java 侧
+    AndroidUtils::setFloatWindowEnabled(AppSettings::instance()->floatWindow());
+#endif
     updateNotification();
 }
 
@@ -154,6 +159,124 @@ void DownloadManager::persistHistory()
         arr.removeFirst();
     QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
     s.setValue(QStringLiteral("downloadHistory"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+}
+
+/// 未完成任务快照：进程被系统回收后据此重建队列（重启时不再自动开跑，等用户点继续）
+void DownloadManager::persistQueue()
+{
+    QJsonArray arr;
+    for (const Task &t : m_tasks) {
+        if (t.state == Done || t.state == Canceled)
+            continue;
+        // 没拿到 cid 的历史占位任务不参与恢复
+        if (t.cid <= 0 && t.mode != 2)
+            continue;
+        QJsonObject o;
+        o[QStringLiteral("bvid")] = t.bvid;
+        o[QStringLiteral("cid")] = QString::number(t.cid);
+        o[QStringLiteral("title")] = t.title;
+        o[QStringLiteral("part")] = t.part;
+        o[QStringLiteral("mode")] = t.mode;
+        o[QStringLiteral("pack")] = t.pack;
+        o[QStringLiteral("subtitleLang")] = t.subtitleLang;
+        // 恢复后一律回到「已暂停」，避免重启瞬间抢占带宽把上次的临时文件搞乱
+        o[QStringLiteral("progress")] = t.progress;
+        o[QStringLiteral("step")] = t.state == Failed ? t.step : QStringLiteral("已暂停");
+        o[QStringLiteral("error")] = t.error;
+        o[QStringLiteral("state")] = t.state;
+        // 续传关键：临时目录与目标文件路径，恢复后能接着上次的进度写
+        o[QStringLiteral("workFile")] = t.workFile;
+        o[QStringLiteral("tmpDir")] = t.tmpDir;
+        if (!t.workFile.isEmpty() && QFileInfo::exists(t.workFile))
+            o[QStringLiteral("writtenBytes")] = QFileInfo(t.workFile).size();
+        arr.append(o);
+    }
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    if (arr.isEmpty())
+        s.remove(QStringLiteral("pendingQueue"));
+    else
+        s.setValue(QStringLiteral("pendingQueue"), QJsonDocument(arr).toJson(QJsonDocument::Compact));
+}
+
+void DownloadManager::clearPersistedQueue()
+{
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    s.remove(QStringLiteral("pendingQueue"));
+}
+
+bool DownloadManager::hasRestorableTasks() const
+{
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    const QJsonArray arr = QJsonDocument::fromJson(
+        s.value(QStringLiteral("pendingQueue")).toByteArray()).array();
+    return !arr.isEmpty();
+}
+
+int DownloadManager::restorableCount() const
+{
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    return QJsonDocument::fromJson(
+        s.value(QStringLiteral("pendingQueue")).toByteArray()).array().size();
+}
+
+bool DownloadManager::restoreQueue()
+{
+    QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
+    const QJsonArray arr = QJsonDocument::fromJson(
+        s.value(QStringLiteral("pendingQueue")).toByteArray()).array();
+    if (arr.isEmpty())
+        return false;
+
+    const int first = m_tasks.size();
+    QList<Task> restored;
+    for (const QJsonValue &v : arr) {
+        const QJsonObject o = v.toObject();
+        Task t;
+        t.id = QStringLiteral("r%1").arg(++m_sequence);
+        t.bvid = o.value(QStringLiteral("bvid")).toString();
+        t.cid = o.value(QStringLiteral("cid")).toVariant().toLongLong();
+        t.title = o.value(QStringLiteral("title")).toString();
+        t.part = o.value(QStringLiteral("part")).toString();
+        t.mode = o.value(QStringLiteral("mode")).toInt();
+        t.pack = o.value(QStringLiteral("pack")).toBool();
+        t.subtitleLang = o.value(QStringLiteral("subtitleLang")).toString();
+        if (t.bvid.isEmpty() || t.title.isEmpty())
+            continue;
+        const int savedState = o.value(QStringLiteral("state")).toInt(Waiting);
+        const bool wasFailed = savedState == Failed;
+        t.state = wasFailed ? Failed : Paused;
+        t.progress = o.value(QStringLiteral("progress")).toDouble();
+        t.step = o.value(QStringLiteral("step")).toString();
+        if (t.step.isEmpty())
+            t.step = wasFailed ? QStringLiteral("失败") : QStringLiteral("已暂停");
+        t.error = o.value(QStringLiteral("error")).toString();
+        // 临时目录还在就复用，续传才能接上已写入的部分
+        const QString workFile = o.value(QStringLiteral("workFile")).toString();
+        const QString tmpDir = o.value(QStringLiteral("tmpDir")).toString();
+        const qint64 written = o.value(QStringLiteral("writtenBytes")).toVariant().toLongLong();
+        if (!workFile.isEmpty() && QFileInfo::exists(workFile) && written > 0) {
+            t.workFile = workFile;
+            t.progress = o.value(QStringLiteral("progress")).toDouble();
+            t.bytes = written;
+        }
+        if (!tmpDir.isEmpty() && QDir(tmpDir).exists())
+            t.tmpDir = tmpDir;
+        restored.append(t);
+    }
+    if (restored.isEmpty())
+        return false;
+
+    beginInsertRows(QModelIndex(), first, first + restored.size() - 1);
+    for (const Task &t : restored)
+        m_tasks.append(t);
+    endInsertRows();
+    m_restoredCount = restored.size();
+    // 消费掉快照：之后的 persistQueue 会按内存中的真实队列重写，
+    // 避免同一批任务被反复恢复
+    clearPersistedQueue();
+    emit countsChanged();
+    updateNotification();
+    return true;
 }
 
 DownloadManager *DownloadManager::instance()
@@ -480,6 +603,7 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
     }
     endInsertRows();
     emit countsChanged();
+    persistQueue();
     pump();
 }
 
@@ -557,6 +681,7 @@ void DownloadManager::setTaskState(const QString &id, int state, const QString &
         t.step = step;
     emit dataChanged(index(row), index(row));
     emit countsChanged();
+    persistQueue();
 }
 
 void DownloadManager::handlePlayUrl(const QString &id, bool ok, const QVariantMap &data, const QString &error)
@@ -909,19 +1034,21 @@ void DownloadManager::updateNotification()
 {
 #ifdef Q_OS_ANDROID
     const int active = activeCount();
+    const int tasks = taskCount();
     if (active == 0) {
-        AndroidUtils::updateBackgroundService(false, 0, 0, taskCount());
+        AndroidUtils::updateBackgroundService(false, 0, 0, tasks);
+        AndroidUtils::updateFloatWindow(false, 0, 0, tasks);
         return;
     }
     double sum = 0;
     for (const Task &t : m_tasks) {
-        if (t.state == Running)
-            sum += t.progress;
-        else if (t.state == Paused)
+        if (t.state == Running || t.state == Paused)
             sum += t.progress;
     }
-    AndroidUtils::updateBackgroundService(true, qBound(0, int(sum / active * 100.0), 100), active,
-                                          taskCount());
+    const int percent = qBound(0, int(sum / active * 100.0), 100);
+    AndroidUtils::updateBackgroundService(true, percent, active, tasks);
+    // 悬浮窗只在用户开启且前台/后台都跟随显示，方便切出去看进度
+    AndroidUtils::updateFloatWindow(runningCount() > 0, percent, active, tasks);
 #endif
 }
 
@@ -1030,6 +1157,7 @@ void DownloadManager::skipTask(const QString &id, const QString &reason)
     t.step = reason;
     emit dataChanged(index(row), index(row));
     emit countsChanged();
+    persistQueue();
     pump();
 }
 
@@ -1051,6 +1179,7 @@ void DownloadManager::finishTask(const QString &id, const QString &path)
     emit countsChanged();
     emit taskFinished(t.displayTitle(), path);
     persistHistory();
+    persistQueue();
 #ifdef Q_OS_ANDROID
     AndroidUtils::notifyFinished(t.displayTitle(), path);
 #endif
@@ -1103,6 +1232,7 @@ void DownloadManager::failTask(const QString &id, const QString &error)
     emit dataChanged(index(row), index(row));
     emit countsChanged();
     emit taskFailed(t.displayTitle(), error);
+    persistQueue();
     pump();
 }
 
@@ -1146,6 +1276,7 @@ void DownloadManager::pause(int row)
     t.step = QStringLiteral("已暂停");
     emit dataChanged(index(row), index(row));
     emit countsChanged();
+    persistQueue();
     pump();
 }
 
@@ -1157,13 +1288,17 @@ void DownloadManager::resume(int row)
     if (t.state != Paused)
         return;
     t.state = Waiting;
-    t.progress = 0;
-    t.bytes = 0;
+    // 恢复出来的任务保留了 workFile / tmpDir，进度从已写入位置继续；其余任务从 0 开始
+    if (t.workFile.isEmpty()) {
+        t.progress = 0;
+        t.bytes = 0;
+    }
     t.totalBytes = 0;
     t.speedMBs = 0;
     t.step = QStringLiteral("等待中");
     emit dataChanged(index(row), index(row));
     emit countsChanged();
+    persistQueue();
     pump();
 }
 
@@ -1179,6 +1314,7 @@ void DownloadManager::pauseAll()
         }
     }
     emit countsChanged();
+    persistQueue();
 #ifdef Q_OS_ANDROID
     AndroidUtils::setKeepAwake(activeCount() > 0);
 #endif
@@ -1197,6 +1333,7 @@ void DownloadManager::resumeAll()
         }
     }
     emit countsChanged();
+    persistQueue();
     pump();
 }
 
@@ -1213,6 +1350,7 @@ void DownloadManager::removeTask(int row)
     endRemoveRows();
     emit countsChanged();
     persistHistory();
+    persistQueue();
     pump();
 }
 
@@ -1287,6 +1425,7 @@ void DownloadManager::clearFinished()
     }
     emit countsChanged();
     persistHistory();
+    persistQueue();
 #ifdef Q_OS_ANDROID
     AndroidUtils::setKeepAwake(activeCount() > 0);
 #endif

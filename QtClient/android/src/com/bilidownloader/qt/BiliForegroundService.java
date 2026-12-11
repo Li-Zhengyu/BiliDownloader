@@ -36,6 +36,8 @@ public class BiliForegroundService extends Service {
                                       int activeCount, int taskCount) {
         if (context == null)
             return;
+        // 后台也能拿到应用 Context，供悬浮窗使用
+        BiliActivity.setAppContext(context);
         sDownloading = downloading;
         sPercent = percent;
         sActiveCount = activeCount;
