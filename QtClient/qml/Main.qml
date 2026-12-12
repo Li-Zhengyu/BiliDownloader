@@ -963,7 +963,8 @@ Window {
                                         color: cSelect
                                         Text {
                                             anchors.centerIn: parent
-                                            text: "BV 号"
+                                            text: (root.info && root.info.platform === "sph")
+                                                  ? "视频号" : "BV 号"
                                             color: cAccent
                                             font.pixelSize: 10
                                         }
@@ -979,9 +980,10 @@ Window {
                             }
                         }
 
-                        // 画质
+                        // 画质（视频号只有单一清晰度，不显示选择器）
                         ColumnLayout {
                             Layout.fillWidth: true
+                            visible: !(root.info && root.info.platform === "sph")
                             spacing: 8
 
                             Text {
@@ -1037,9 +1039,10 @@ Window {
                             }
                         }
 
-                        // 下载类型
+                        // 下载类型（视频号只支持视频，不显示多选）
                         ColumnLayout {
                             Layout.fillWidth: true
+                            visible: !(root.info && root.info.platform === "sph")
                             spacing: 8
 
                             Text {
@@ -3679,7 +3682,7 @@ Window {
                     font.pixelSize: 11
                     lineHeight: 1.4
                     wrapMode: Text.Wrap
-                    text: "基础流程：粘贴 → 解析 → 选画质和分P → 开始下载。未登录最高 480P/720P，登录后可下载 1080P 及以上；文件默认保存到「下载/B站视频」。"
+                    text: "基础流程：粘贴 → 解析 → 选画质和分P → 开始下载。未登录最高 480P/720P，登录后可下载 1080P 及以上；文件默认保存到「下载/B站视频」。\n也支持微信视频号：粘贴 weixin.qq.com/sph/xxx 链接即可，首次需在「设置 → 视频号解析」登录腾讯元宝换取视频地址。"
                 }
 
                 Rectangle {

@@ -168,8 +168,8 @@ void DownloadManager::persistQueue()
     for (const Task &t : m_tasks) {
         if (t.state == Done || t.state == Canceled)
             continue;
-        // 没拿到 cid 的历史占位任务不参与恢复
-        if (t.cid <= 0 && t.mode != 2)
+        // 没拿到 cid 的历史占位任务不参与恢复；直链任务（视频号）本就没有 cid
+        if (t.cid <= 0 && t.mode != 2 && t.directUrl.isEmpty())
             continue;
         QJsonObject o;
         o[QStringLiteral("bvid")] = t.bvid;
@@ -187,6 +187,12 @@ void DownloadManager::persistQueue()
         // 续传关键：临时目录与目标文件路径，恢复后能接着上次的进度写
         o[QStringLiteral("workFile")] = t.workFile;
         o[QStringLiteral("tmpDir")] = t.tmpDir;
+        // 直链任务恢复后要能继续下载，必须把地址与平台一起存下来
+        if (!t.directUrl.isEmpty()) {
+            o[QStringLiteral("directUrl")] = t.directUrl;
+            o[QStringLiteral("directReferer")] = t.directReferer;
+            o[QStringLiteral("platform")] = t.platform;
+        }
         if (!t.workFile.isEmpty() && QFileInfo::exists(t.workFile))
             o[QStringLiteral("writtenBytes")] = QFileInfo(t.workFile).size();
         arr.append(o);
@@ -240,6 +246,10 @@ bool DownloadManager::restoreQueue()
         t.mode = o.value(QStringLiteral("mode")).toInt();
         t.pack = o.value(QStringLiteral("pack")).toBool();
         t.subtitleLang = o.value(QStringLiteral("subtitleLang")).toString();
+        // 直链任务（视频号）恢复：带上地址、Referer 与平台标识
+        t.directUrl = o.value(QStringLiteral("directUrl")).toString();
+        t.directReferer = o.value(QStringLiteral("directReferer")).toString();
+        t.platform = o.value(QStringLiteral("platform")).toString();
         if (t.bvid.isEmpty() || t.title.isEmpty())
             continue;
         const int savedState = o.value(QStringLiteral("state")).toInt(Waiting);
