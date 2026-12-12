@@ -107,6 +107,12 @@ private:
         QString part;
         int mode = 0; // 单个任务类型：0 视频 1 音频 2 字幕
         QString subtitleLang; // 字幕语言（lan），空则按默认优先级
+    /// 非空表示这是一个「直链任务」（如视频号），跳过 B站取流直接下载该地址
+    QString directUrl;
+    /// 直链任务所需的 Referer（视频号 CDN 会校验）
+    QString directReferer;
+    /// 平台标识：空 = B站，sph = 微信视频号
+    QString platform;
         bool pack = false; // 合集打包：输出统一放到合集名文件夹
         int state = Waiting;
         double progress = 0;

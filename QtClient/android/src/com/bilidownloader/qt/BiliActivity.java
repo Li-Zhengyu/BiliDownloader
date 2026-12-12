@@ -482,6 +482,143 @@ public class BiliActivity extends QtActivity {
         });
     }
 
+    // ================= 视频号登录（在应用内登录腾讯元宝） =================
+    // 视频号视频直链需要元宝登录态换取 generalToken，因此单独开一个登录入口。
+    private static volatile String pendingSphCookie = null;
+    private static volatile Dialog sphDialog = null;
+
+    /** 打开内置 WebView 加载腾讯元宝，登录成功后回传 Cookie。 */
+    public static void startSphLogin() {
+        final Activity activity = sInstance;
+        if (activity == null)
+            return;
+        activity.runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                showSphLoginDialog(activity);
+            }
+        });
+    }
+
+    private static void showSphLoginDialog(final Activity activity) {
+        if (sphDialog != null && sphDialog.isShowing())
+            return;
+        pendingSphCookie = null;
+
+        final Dialog dialog = new Dialog(activity,
+                android.R.style.Theme_DeviceDefault_Light_NoActionBar);
+        final WebView web = new WebView(activity);
+        web.setBackgroundColor(Color.WHITE);
+
+        final float density = activity.getResources().getDisplayMetrics().density;
+        final int padH = (int) (16 * density);
+        final int padV = (int) (10 * density);
+
+        LinearLayout root = new LinearLayout(activity);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+
+        LinearLayout header = new LinearLayout(activity);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setPadding(padH, padV, padH, padV);
+
+        TextView title = new TextView(activity);
+        title.setText("视频号登录（腾讯元宝）");
+        title.setTextSize(16);
+        title.setTextColor(Color.rgb(27, 31, 39));
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        TextView close = new TextView(activity);
+        close.setText("关闭");
+        close.setTextSize(14);
+        close.setTextColor(Color.rgb(251, 114, 153));
+        close.setPadding(padH, padV / 2, 0, padV / 2);
+        close.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                dialog.dismiss();
+            }
+        });
+        header.addView(close);
+
+        root.addView(header, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        root.addView(web, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        WebSettings settings = web.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(true);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setUserAgentString(
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 "
+                        + "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+
+        final CookieManager cm = CookieManager.getInstance();
+        cm.setAcceptCookie(true);
+        cm.setAcceptThirdPartyCookies(web, true);
+
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // 元宝登录态的关键 Cookie：hy_token（会话）与 hy_user（用户标识）
+                String cookie = cm.getCookie("https://yuanbao.tencent.com");
+                if (cookie == null)
+                    cookie = cm.getCookie("https://tencent.com");
+                if (cookie != null
+                        && (cookie.contains("hy_token=") || cookie.contains("hy_user="))) {
+                    pendingSphCookie = cookie;
+                    try {
+                        cm.flush();
+                    } catch (Throwable ignored) {
+                    }
+                    dialog.dismiss();
+                }
+            }
+        });
+
+        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override
+            public void onDismiss(android.content.DialogInterface d) {
+                if (pendingSphCookie == null)
+                    pendingSphCookie = "__cancel__";
+                sphDialog = null;
+                try {
+                    web.loadUrl("about:blank");
+                    web.destroy();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+
+        dialog.setContentView(root);
+        dialog.setCancelable(true);
+        dialog.show();
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setLayout(WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT);
+            window.setBackgroundDrawableResource(android.R.color.white);
+        }
+        sphDialog = dialog;
+
+        web.loadUrl("https://yuanbao.tencent.com/");
+    }
+
+    /** 取走元宝登录得到的 Cookie；空串表示暂无，"__cancel__" 表示用户关闭了登录页。 */
+    public static String takeSphLoginCookie() {
+        String cookie = pendingSphCookie;
+        pendingSphCookie = null;
+        return cookie == null ? "" : cookie;
+    }
+
     /** 开关下载悬浮进度窗 */
     public static void setFloatWindowEnabled(boolean enabled) {
         try {

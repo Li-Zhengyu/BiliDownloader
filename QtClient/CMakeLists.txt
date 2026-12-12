@@ -25,6 +25,8 @@ qt_add_executable(BiliDownloader
     src/appsettings.cpp
     src/biliclient.h
     src/biliclient.cpp
+    src/sphclient.h
+    src/sphclient.cpp
     src/downloadmanager.h
     src/downloadmanager.cpp
     src/androidutils.h

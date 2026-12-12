@@ -250,6 +250,54 @@ Window {
         return arr;
     }
 
+    /// 视频号解析结果：只有一条视频，直接给出下载入口
+    function applySphInfo(data) {
+        root.subtitleLangs = [];
+        root.subtitleLang = "";
+        pageModel.clear();
+        pageModel.append({
+            bvid: data.sphId || "",
+            cid: 0,
+            part: "视频",
+            duration: 0,
+            cover: data.cover || "",
+            downloaded: DownloadManager.isDownloaded(data.sphId || "", 0, ""),
+            checked: true
+        });
+        var hasVideo = data.hasVideo === true;
+        setStatus(hasVideo
+                  ? "解析成功 · 视频号视频，可直接下载"
+                  : "已解析出视频号内容，但未取得视频地址", !hasVideo);
+        Qt.callLater(function () {
+            if (root.compact && infoCard.visible)
+                scroll.contentItem.contentY = Math.max(0, infoCard.y - 8);
+        });
+        root.saveSession();
+    }
+
+    function startSphDownload() {
+        if (!root.info || root.info.platform !== "sph") {
+            toast("请先解析视频号链接");
+            return;
+        }
+        if (root.info.hasVideo !== true) {
+            if (!BiliClient.sphLoggedIn) {
+                toast("视频号视频需要先登录腾讯元宝，去「设置 → 视频号解析」");
+                return;
+            }
+            toast("该视频未取得可下载地址，可能已删除或受限");
+            return;
+        }
+        var pages = [{
+            bvid: root.info.sphId || "",
+            cid: 0,
+            part: "视频"
+        }];
+        DownloadManager.enqueue(root.info, pages, 1, "");
+        toast("已加入下载队列 · 视频号视频");
+        taskPopup.open();
+    }
+
     function startDownload() {
         if (!root.info) {
             toast("请先解析视频");
@@ -291,6 +339,13 @@ Window {
 
     function applyInfo(data) {
         root.info = data;
+
+        // 视频号：单条视频，无分P/画质概念，单独走一条展示与下载路径
+        if (data.platform === "sph") {
+            applySphInfo(data);
+            return;
+        }
+
         // 字幕语言选项跟随当前视频（合集以当前这一集为准）
         root.subtitleLangs = data.subtitleLangs || [];
         root.subtitleLang = root.pickSubtitleLang(root.subtitleLangs);
@@ -466,6 +521,17 @@ Window {
     Connections {
         target: BiliClient
         function onParsed(data) { root.applyInfo(data); }
+
+        function onSphLoginMessage(message, error) { root.toast(message); }
+
+        function onSphNeedLogin(info) {
+            root.toast("视频号视频需要登录腾讯元宝后才能下载，去「设置 → 视频号解析」登录");
+        }
+
+        function onSphLoginChanged() {
+            // 登录态变化：设置页文案是绑定表达式，会自动刷新
+        }
+
         function onFailed(message) {
             root.setStatus(message, true);
             toast(message);
@@ -865,6 +931,19 @@ Window {
                                     Layout.fillWidth: true
                                     text: {
                                         if (!root.info) return "";
+                                        // 视频号没有分P与时长概念，改用互动数据展示
+                                        if (root.info.platform === "sph") {
+                                            var parts = ["作者：" + (root.info.author || "未知")];
+                                            if (root.info.like)
+                                                parts.push("赞 " + root.info.like);
+                                            if (root.info.fav)
+                                                parts.push("藏 " + root.info.fav);
+                                            if (root.info.forward)
+                                                parts.push("转 " + root.info.forward);
+                                            if (root.info.comment)
+                                                parts.push("评 " + root.info.comment);
+                                            return parts.join("  ·  ");
+                                        }
                                         var pages = root.info.pages ? root.info.pages.length : 0;
                                         return "UP：" + (root.info.owner || "未知")
                                                 + "  ·  " + root.formatDuration(root.info.duration)
@@ -1100,7 +1179,8 @@ Window {
 
                                 Text {
                                     anchors.centerIn: parent
-                                    text: "开始下载"
+                                    text: (root.info && root.info.platform === "sph")
+                                          ? "下载视频" : "开始下载"
                                     color: "#ffffff"
                                     font.pixelSize: 14
                                     font.bold: true
@@ -1112,7 +1192,12 @@ Window {
                                     id: downloadArea
                                     anchors.fill: parent
                                     cursorShape: Qt.PointingHandCursor
-                                    onClicked: root.startDownload()
+                                    onClicked: {
+                                        if (root.info && root.info.platform === "sph")
+                                            root.startSphDownload();
+                                        else
+                                            root.startDownload();
+                                    }
                                 }
                             }
 
@@ -2531,6 +2616,90 @@ Window {
         }
     }
 
+    // ================= 视频号退出确认 =================
+    Popup {
+        id: sphLogoutConfirm
+        width: Math.min(root.width - 80, 320)
+        height: 150
+        anchors.centerIn: Overlay.overlay
+        padding: 0
+        modal: true
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle {
+            radius: 14
+            color: cCard
+            border.color: cBorder
+        }
+
+        contentItem: ColumnLayout {
+            anchors.fill: parent
+            anchors.margins: 18
+            spacing: 12
+
+            Text {
+                Layout.fillWidth: true
+                text: "退出视频号登录？"
+                color: cText
+                font.pixelSize: 14
+                font.bold: true
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "退出后视频号链接只能解析出标题与封面，无法下载视频。"
+                color: cSub
+                font.pixelSize: 11
+                wrapMode: Text.Wrap
+                lineHeight: 1.35
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 10
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    radius: 8
+                    color: cChip
+                    border.color: cBorder
+                    Text {
+                        anchors.centerIn: parent
+                        text: "取消"
+                        color: cSub
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: sphLogoutConfirm.close()
+                    }
+                }
+
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 34
+                    radius: 8
+                    color: cAccent
+                    Text {
+                        anchors.centerIn: parent
+                        text: "退出"
+                        color: "#ffffff"
+                        font.pixelSize: 12
+                    }
+                    MouseArea {
+                        anchors.fill: parent
+                        cursorShape: Qt.PointingHandCursor
+                        onClicked: {
+                            BiliClient.logoutSph();
+                            sphLogoutConfirm.close();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ================= 设置 =================
     Popup {
         id: settingsPopup
@@ -2910,6 +3079,79 @@ Window {
                               ? "在屏幕上方浮动显示下载进度，可拖动、点一下回到应用。"
                               : "需要「显示在其他应用上层」权限，点开关会跳转系统设置申请。"
                         color: AppSettings.canShowFloatWindow() ? cSub : "#e9a23b"
+                        font.pixelSize: 10
+                        lineHeight: 1.3
+                        wrapMode: Text.Wrap
+                    }
+                }
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: "视频号解析"
+                color: cSub
+                font.pixelSize: 12
+            }
+
+            Rectangle {
+                Layout.fillWidth: true
+                Layout.preferredHeight: sphCol.implicitHeight + 24
+                radius: 10
+                color: cInput
+                border.color: BiliClient.sphLoggedIn ? cAccent : cBorder
+
+                ColumnLayout {
+                    id: sphCol
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 12
+                    spacing: 7
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 10
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: "微信视频号下载"
+                            color: cText
+                            font.pixelSize: 12
+                            font.bold: true
+                        }
+
+                        Rectangle {
+                            width: 68
+                            height: 28
+                            radius: 14
+                            color: BiliClient.sphLoggedIn ? cAccent : cChip
+                            border.color: BiliClient.sphLoggedIn ? cAccent : cBorder
+                            Text {
+                                anchors.centerIn: parent
+                                text: BiliClient.sphLoggedIn ? "已登录" : "去登录"
+                                color: BiliClient.sphLoggedIn ? "#ffffff" : cSub
+                                font.pixelSize: 11
+                            }
+                            MouseArea {
+                                anchors.fill: parent
+                                cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (BiliClient.sphLoggedIn) {
+                                        sphLogoutConfirm.open();
+                                    } else {
+                                        BiliClient.startSphLogin();
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: BiliClient.sphLoggedIn
+                              ? "已具备视频号解析能力，粘贴视频号链接即可解析出视频并下载。"
+                              : "视频号的视频地址需要登录腾讯元宝才能获取。点「去登录」，在打开的网页里扫码登录后返回即可。"
+                        color: BiliClient.sphLoggedIn ? cSub : "#e9a23b"
                         font.pixelSize: 10
                         lineHeight: 1.3
                         wrapMode: Text.Wrap

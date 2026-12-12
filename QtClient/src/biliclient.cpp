@@ -1,4 +1,5 @@
 #include "biliclient.h"
+#include "sphclient.h"
 
 #include "appversion.h"
 
@@ -201,6 +202,20 @@ BiliClient::BiliClient(QObject *parent)
     : QObject(parent)
     , m_nam(new QNetworkAccessManager(this))
 {
+    // 视频号（微信）解析：独立链路，复用同一个网络管理器
+    m_sph = new SphClient(m_nam, this);
+    connect(m_sph, &SphClient::parsed, this, [this](const QVariantMap &info) {
+        setBusy(false);
+        emit parsed(info);
+    });
+    connect(m_sph, &SphClient::failed, this, [this](const QString &msg) {
+        setBusy(false);
+        emit failed(msg);
+    });
+    connect(m_sph, &SphClient::needCredential, this, [this](const QVariantMap &info) {
+        emit sphNeedLogin(info);
+    });
+
     loadLogin();
 #ifdef Q_OS_ANDROID
     // 分享监听在 QML 就绪后由 startShareWatch() 启动，避免信号早于界面丢失
@@ -277,6 +292,81 @@ void BiliClient::parse(const QString &input)
     const auto pm = pageRe.match(text);
     m_requestedPage = pm.hasMatch() ? qMax(1, pm.captured(1).toInt()) : 1;
     parseNow(text);
+}
+
+bool BiliClient::isSphUrl(const QString &text) const
+{
+    return SphClient::isSphUrl(text);
+}
+
+QString BiliClient::sphIdOf(const QString &text) const
+{
+    return SphClient::extractSphId(text);
+}
+
+bool BiliClient::sphLoggedIn() const
+{
+    return m_sph && m_sph->hasCredential();
+}
+
+bool BiliClient::setSphCookie(const QString &raw)
+{
+    const QString cookie = raw.trimmed();
+    if (cookie.isEmpty()) {
+        emit sphLoginMessage(QStringLiteral("Cookie 为空"), true);
+        return false;
+    }
+    m_sph->setCredential(cookie);
+    const bool ok = m_sph->hasCredential();
+    if (ok) {
+        emit sphLoginChanged();
+        emit sphLoginMessage(QStringLiteral("视频号登录态已保存"), false);
+    } else {
+        emit sphLoginMessage(
+            QStringLiteral("Cookie 里缺少 hy_token / hy_user，请重新复制完整 Cookie"), true);
+    }
+    return ok;
+}
+
+void BiliClient::logoutSph()
+{
+    m_sph->setCredential(QString());
+    emit sphLoginChanged();
+    emit sphLoginMessage(QStringLiteral("已退出视频号登录"), false);
+}
+
+void BiliClient::startSphLogin()
+{
+#ifdef Q_OS_ANDROID
+    AndroidUtils::startSphLogin();
+    if (!m_sphLoginTimer) {
+        m_sphLoginTimer = new QTimer(this);
+        m_sphLoginTimer->setInterval(700);
+        connect(m_sphLoginTimer, &QTimer::timeout, this, [this] {
+            const QString cookie = AndroidUtils::takeSphLoginCookie();
+            if (cookie.isEmpty()) {
+                if (++m_sphLoginPolls > 430) {
+                    m_sphLoginTimer->stop();
+                    emit sphLoginMessage(QStringLiteral("视频号登录超时，请重试"), true);
+                }
+                return;
+            }
+            m_sphLoginTimer->stop();
+            m_sphLoginPolls = 0;
+            if (cookie == QStringLiteral("__cancel__"))
+                emit sphLoginMessage(QStringLiteral("已取消视频号登录"), true);
+            else if (!setSphCookie(cookie))
+                emit sphLoginMessage(QStringLiteral("视频号登录失败：未取到有效登录态"), true);
+        });
+    }
+    m_sphLoginPolls = 0;
+    m_sphLoginTimer->start();
+    emit sphLoginMessage(QStringLiteral("请在打开的网页中登录腾讯元宝"), false);
+#else
+    QDesktopServices::openUrl(QUrl(QStringLiteral("https://yuanbao.tencent.com/")));
+    emit sphLoginMessage(
+        QStringLiteral("请在浏览器登录元宝后，把 Cookie 粘贴回设置页"), false);
+#endif
 }
 
 void BiliClient::checkUpdate()
@@ -517,6 +607,12 @@ void BiliClient::cancelUpdate()
 
 void BiliClient::parseNow(const QString &text)
 {
+    // 视频号与 B站是两条完全不同的解析链路，先分流
+    if (SphClient::isSphUrl(text)) {
+        m_sph->parse(text);
+        return;
+    }
+
     // 分享文本可能带中文标题/空格，先截出链接再解析
     const QString url = extractUrl(text);
 

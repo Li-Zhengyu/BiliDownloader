@@ -577,6 +577,8 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
 
     const QString title = info.value(QStringLiteral("title")).toString();
     const QString infoBvid = info.value(QStringLiteral("bvid")).toString();
+    const QString platform = info.value(QStringLiteral("platform")).toString();
+    const QString directUrl = info.value(QStringLiteral("directUrl")).toString();
     const bool many = pages.size() > 1;
 
     const int first = m_tasks.size();
@@ -596,6 +598,12 @@ void DownloadManager::enqueue(const QVariantMap &info, const QVariantList &pages
             t.mode = tm;
             t.subtitleLang = subtitleLang;
             t.pack = pack;
+            t.platform = platform;
+            // 视频号这类直链源：不走 B站取流，直接下载给到的地址
+            if (platform == QStringLiteral("sph") && !directUrl.isEmpty() && tm == 0) {
+                t.directUrl = directUrl;
+                t.directReferer = QStringLiteral("https://channels.weixin.qq.com/");
+            }
             t.state = Waiting;
             t.step = QStringLiteral("等待中");
             m_tasks.append(t);
@@ -650,6 +658,27 @@ void DownloadManager::startTask(int row)
     const QString id = t.id;
     const int qn = AppSettings::instance()->quality();
     const bool audioOnly = t.mode == 1;
+
+    // 直链任务（视频号）：不走 B站取流，直接下载解析出的地址
+    if (!t.directUrl.isEmpty() && t.mode == 0) {
+        QString dest = m_tasks[row].workFile;
+        if (dest.isEmpty()) {
+            const QString baseName = sanitize(
+                m_tasks[row].title.isEmpty() ? QStringLiteral("视频号视频") : m_tasks[row].title);
+            dest = uniquePath(stagingDir(), baseName, QStringLiteral(".mp4"));
+            m_tasks[row].workFile = dest;
+        }
+        setTaskState(id, Running, QStringLiteral("下载视频"));
+        const QString referer = t.directReferer;
+        downloadFile(id, t.directUrl, dest, 0.0, 1.0, 0,
+                     [this, id, dest, referer](bool ok, const QString &err) {
+            if (ok)
+                publishAndFinish(id, dest);
+            else
+                failTask(id, err);
+        });
+        return;
+    }
 
     if (t.mode == 2) {
         BiliClient::instance()->fetchSubtitles(t.bvid, t.cid, [this, id](bool ok, const QVariantList &list, const QString &err) {
@@ -907,7 +936,12 @@ void DownloadManager::downloadFile(const QString &id, const QString &url, const 
 
     QNetworkRequest req{QUrl(url)};
     req.setRawHeader("User-Agent", BiliClient::userAgent().toUtf8());
-    req.setRawHeader("Referer", BiliClient::referer().toUtf8());
+    // 直链源（如视频号 CDN）需要自己的 Referer；B站接口用固定 Referer
+    QString taskReferer;
+    if (const int r = rowOf(id); r >= 0)
+        taskReferer = m_tasks.at(r).directReferer;
+    req.setRawHeader("Referer",
+                     (taskReferer.isEmpty() ? BiliClient::referer() : taskReferer).toUtf8());
     req.setRawHeader("Cookie", BiliClient::instance()->cookieHeader().toUtf8());
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::NoLessSafeRedirectPolicy);
     if (resumeAt > 0)

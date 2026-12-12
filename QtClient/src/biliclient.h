@@ -11,6 +11,7 @@
 class QNetworkReply;
 class QTimer;
 class QFile;
+class SphClient;
 
 /// B站接口访问：短链解析、BV/av 识别、视频信息（分P + 合集）、播放地址、登录
 class BiliClient : public QObject
@@ -78,6 +79,18 @@ public:
     /// QML 就绪后开始监听系统分享（Android）
     Q_INVOKABLE void startShareWatch();
 
+    /// 视频号（微信）解析是否已具备元宝登录态
+    Q_PROPERTY(bool sphLoggedIn READ sphLoggedIn NOTIFY sphLoginChanged)
+    Q_INVOKABLE bool sphLoggedIn() const;
+    /// 供 QML 判断输入是否为视频号链接
+    Q_INVOKABLE bool isSphUrl(const QString &text) const;
+    Q_INVOKABLE QString sphIdOf(const QString &text) const;
+    /// 启动应用内网页登录元宝，成功后自动保存 Cookie
+    Q_INVOKABLE void startSphLogin();
+    Q_INVOKABLE void logoutSph();
+    /// 直接粘贴元宝 Cookie（桌面端兜底方式）
+    Q_INVOKABLE bool setSphCookie(const QString &raw);
+
     using PlayUrlCallback = std::function<void(bool ok, const QVariantMap &data, const QString &error)>;
     using SubtitleCallback = std::function<void(bool ok, const QVariantList &list, const QString &error)>;
 
@@ -105,6 +118,12 @@ signals:
     void updateInstallFailed(const QString &message);
     /// 系统「分享到应用」传入的文本（仅 Android）
     void sharedText(const QString &text);
+    /// 视频号登录态变化
+    void sphLoginChanged();
+    /// 视频号登录过程提示
+    void sphLoginMessage(const QString &message, bool error);
+    /// 视频号解析成功但缺少登录态，视频不可下载
+    void sphNeedLogin(const QVariantMap &info);
 
 private:
     void setBusy(bool busy);
@@ -151,6 +170,10 @@ private:
     QString m_qrStatus;
 
     void checkUpdateImpl();
+
+    SphClient *m_sph = nullptr;
+    QTimer *m_sphLoginTimer = nullptr;
+    int m_sphLoginPolls = 0;
 
     QNetworkReply *m_updateReply = nullptr;
     QFile *m_updateFile = nullptr;

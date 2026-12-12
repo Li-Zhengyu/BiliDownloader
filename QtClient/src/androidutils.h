@@ -43,6 +43,12 @@ void startWebLogin();
 /// 取走网页登录得到的 Cookie；空串表示尚未完成，__cancel__ 表示用户关闭了登录页
 QString takeWebLoginCookie();
 
+/// 在应用内打开腾讯元宝登录页（WebView），用于换取视频号视频直链
+void startSphLogin();
+
+/// 取走元宝登录得到的 Cookie；语义同 takeWebLoginCookie()
+QString takeSphLoginCookie();
+
 /// 清除 WebView 中保存的 B站登录 Cookie
 void clearWebLoginCookies();
 

@@ -557,6 +557,28 @@ void AndroidUtils::startWebLogin()
         env->ExceptionClear();
 }
 
+void AndroidUtils::startSphLogin()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "startSphLogin", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+QString AndroidUtils::takeSphLoginCookie()
+{
+    QJniEnvironment env;
+    QJniObject cookie = QJniObject::callStaticObjectMethod(
+        "com/bilidownloader/qt/BiliActivity",
+        "takeSphLoginCookie", "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return {};
+    }
+    return cookie.isValid() ? cookie.toString() : QString();
+}
+
 QString AndroidUtils::takeWebLoginCookie()
 {
     QJniEnvironment env;
