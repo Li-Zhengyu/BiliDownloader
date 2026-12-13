@@ -578,12 +578,25 @@ public class BiliActivity extends QtActivity {
                     return;
                 // 有 hy_token / hy_user 才可能是登录态，交给 Qt 侧验证
                 if (cookie.contains("hy_token=") || cookie.contains("hy_user=")) {
+                    // 记录抓到的 Cookie 组成（只记字段名，不记值），便于排查误判
+                    StringBuilder names = new StringBuilder();
+                    for (String kv : cookie.split(";")) {
+                        int eq = kv.indexOf('=');
+                        if (eq > 0) {
+                            if (names.length() > 0)
+                                names.append(',');
+                            names.append(kv.substring(0, eq).trim());
+                        }
+                    }
+                    log("sph cookie keys: " + names + " url=" + url);
                     pendingSphCookie = cookie;
                     try {
                         cm.flush();
                     } catch (Throwable ignored) {
                     }
                     dialog.dismiss();
+                } else {
+                    log("sph page finished without hy_token, url=" + url);
                 }
             }
         });
