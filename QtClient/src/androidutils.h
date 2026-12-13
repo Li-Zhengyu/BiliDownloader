@@ -58,6 +58,9 @@ void closeSphLogin();
 /// 登录页是否还开着
 bool sphLoginShowing();
 
+/// 写一条视频号调试日志到应用日志文件（仅 Android）
+void logSph(const QString &message);
+
 /// 清除 WebView 中保存的 B站登录 Cookie
 void clearWebLoginCookies();
 

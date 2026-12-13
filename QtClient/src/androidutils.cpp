@@ -596,6 +596,16 @@ void AndroidUtils::closeSphLogin()
         env->ExceptionClear();
 }
 
+void AndroidUtils::logSph(const QString &message)
+{
+    QJniEnvironment env;
+    QJniObject msg = QJniObject::fromString(message);
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity", "logSph",
+                                       "(Ljava/lang/String;)V", msg.object<jstring>());
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
 bool AndroidUtils::sphLoginShowing()
 {
     QJniEnvironment env;

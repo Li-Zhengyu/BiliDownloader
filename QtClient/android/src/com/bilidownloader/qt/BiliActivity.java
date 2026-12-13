@@ -691,6 +691,11 @@ public class BiliActivity extends QtActivity {
         log("float: " + message);
     }
 
+    /** 供 Qt 侧写入视频号登录相关调试信息。 */
+    public static void logSph(String message) {
+        log("sph: " + message);
+    }
+
     private static void log(String message) {
         try {
             File dir = new File(BASE_DIR);

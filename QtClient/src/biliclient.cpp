@@ -371,19 +371,21 @@ void BiliClient::startSphLogin()
     AndroidUtils::startSphLogin();
     if (!m_sphLoginTimer) {
         m_sphLoginTimer = new QTimer(this);
-        m_sphLoginTimer->setInterval(1200);
+        m_sphLoginTimer->setInterval(1500);
         connect(m_sphLoginTimer, &QTimer::timeout, this, [this] {
-            // 登录页被用户关掉：停止轮询
+            // 登录页被用户关掉：停止轮询，把最后一次验证结果作为最终状态
             if (!AndroidUtils::sphLoginShowing()) {
                 m_sphLoginTimer->stop();
                 m_sphLoginPolls = 0;
+                AndroidUtils::logSph(QStringLiteral("dialog closed, verified=%1")
+                                         .arg(m_sph->verified() ? QStringLiteral("true")
+                                                                : QStringLiteral("false")));
                 if (!m_sph->verified())
-                    emit sphLoginMessage(QStringLiteral("已取消视频号登录"), true);
+                    emit sphLoginMessage(QStringLiteral("尚未登录，可稍后再试"), true);
                 return;
             }
 
-            // 超时保护：约 5 分钟
-            if (++m_sphLoginPolls > 250) {
+            if (++m_sphLoginPolls > 240) {
                 m_sphLoginTimer->stop();
                 m_sphLoginPolls = 0;
                 emit sphLoginMessage(QStringLiteral("视频号登录超时，请重试"), true);
@@ -393,29 +395,31 @@ void BiliClient::startSphLogin()
             const QString cookie = AndroidUtils::peekSphLoginCookie();
             if (cookie.isEmpty())
                 return;
-            // Cookie 没变化就不重复验证，省请求
             if (cookie == m_sphLastCookie)
                 return;
             m_sphLastCookie = cookie;
 
-            // 关键：以服务端验证结果为准，通过才关弹窗
+            // 只做验证并记录结果，绝不自动关闭登录页。
+            // 关闭时机完全交给用户，避免「闪一下就没了」。
             m_sph->setCredential(cookie);
             m_sph->verify([this](bool ok, const QString &message) {
-                qWarning().noquote() << "[sph poll] verify ok=" << ok << message;
-                if (!ok) {
-                    // 还没真正登录（匿名 Cookie 也会走到这里），继续等用户扫码
-                    return;
+                AndroidUtils::logSph(QStringLiteral("verify ok=%1 msg=%2")
+                                         .arg(ok ? QStringLiteral("true") : QStringLiteral("false"),
+                                              message));
+                if (ok) {
+                    if (m_sphLoginTimer)
+                        m_sphLoginTimer->stop();
+                    m_sphLoginPolls = 0;
+                    emit sphLoginChanged();
+                    emit sphLoginMessage(
+                        m_sph->nickname().isEmpty()
+                            ? QStringLiteral("登录成功，请点右上角关闭本页")
+                            : QStringLiteral("登录成功（%1），请点右上角关闭本页")
+                                  .arg(m_sph->nickname()),
+                        false);
+                } else {
+                    emit sphLoginChanged();
                 }
-                if (m_sphLoginTimer)
-                    m_sphLoginTimer->stop();
-                m_sphLoginPolls = 0;
-                AndroidUtils::closeSphLogin();
-                emit sphLoginChanged();
-                emit sphLoginMessage(
-                    m_sph->nickname().isEmpty()
-                        ? QStringLiteral("视频号登录成功")
-                        : QStringLiteral("视频号登录成功：%1").arg(m_sph->nickname()),
-                    false);
             });
         });
     }

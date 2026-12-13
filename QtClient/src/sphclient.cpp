@@ -1,5 +1,9 @@
 #include "sphclient.h"
 
+#ifdef Q_OS_ANDROID
+#include "androidutils.h"
+#endif
+
 #include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -146,12 +150,32 @@ void SphClient::verify(std::function<void(bool ok, const QString &message)> done
             return;
         }
 
-        // 200 且无 error：确实已登录
+        // 200 且无 error 还不够：实测「匿名游客」也可能拿到 200，
+        // 只是响应里没有可播放地址。真正的登录态必须能换出视频直链。
         const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const QString playable = data.value(QStringLiteral("playable_url")).toString();
+        const QString exportId = data.value(QStringLiteral("wx_export_id")).toString();
         const QJsonObject user = data.value(QStringLiteral("user_info")).toObject();
         QString nick = user.value(QStringLiteral("nickname")).toString();
         if (nick.isEmpty())
             nick = user.value(QStringLiteral("nick_name")).toString();
+
+#ifdef Q_OS_ANDROID
+        AndroidUtils::logSph(
+            QStringLiteral("verify200 playable=%1 exportId=%2")
+                .arg(playable.isEmpty() ? QStringLiteral("empty") : QStringLiteral("present"),
+                     exportId.isEmpty() ? QStringLiteral("empty") : QStringLiteral("present")));
+#endif
+
+        // 只有真的拿到直链或导出 id，才算登录成功
+        if (playable.isEmpty() && exportId.isEmpty()) {
+            m_verified = false;
+            m_nickname.clear();
+            emit credentialChecked(false, QStringLiteral("尚未登录"));
+            if (done)
+                done(false, QStringLiteral("尚未登录"));
+            return;
+        }
 
         m_verified = true;
         m_nickname = nick;
