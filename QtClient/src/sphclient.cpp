@@ -74,10 +74,14 @@ void SphClient::clearCredential()
 {
     setCredential(QString());
 }
-
-/// 用 /api/getuserinfo 确认登录态是否真的有效。
-/// 关键点：元宝给匿名访客也会发一堆 Cookie，光看 Cookie 字符串会误判成已登录；
-/// 未登录时该接口返回 401。
+/// 验证登录态是否真的可用。
+///
+/// 不能用 /api/getuserinfo：元宝给匿名访客也会下发 hy_token / hy_user
+/// （实测 Cookie 里就有 hy_token,hy_user,hy_source），该接口对游客 token
+/// 可能返回 200，于是「没扫码却显示已登录」。
+///
+/// 改用真正要用的 /api/weixin/get_parse_result：未登录时稳定返回 401，
+/// 登录后才返回 200。判据与后续功能完全一致 —— 能解析就是真登录。
 void SphClient::verify(std::function<void(bool ok, const QString &message)> done)
 {
     if (m_cookie.trimmed().isEmpty()) {
@@ -88,9 +92,15 @@ void SphClient::verify(std::function<void(bool ok, const QString &message)> done
         return;
     }
 
-    QNetworkRequest req{QUrl(QStringLiteral("https://yuanbao.tencent.com/api/getuserinfo"))};
+    QJsonObject body;
+    body[QStringLiteral("type")] = QStringLiteral("video_channel_url");
+    body[QStringLiteral("url")] = QStringLiteral("https://weixin.qq.com/sph/probe");
+    body[QStringLiteral("scene")] = 1;
+
+    QNetworkRequest req{QUrl(QStringLiteral(
+        "https://yuanbao.tencent.com/api/weixin/get_parse_result"))};
     req.setRawHeader("Accept", "application/json, text/plain, */*");
-    req.setRawHeader("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+    req.setRawHeader("Content-Type", "application/json");
     req.setRawHeader("Origin", "https://yuanbao.tencent.com");
     req.setRawHeader("Referer", QStringLiteral("https://yuanbao.tencent.com/chat/%1")
                                      .arg(QString::fromLatin1(kYuanbaoAgentId)).toUtf8());
@@ -100,23 +110,24 @@ void SphClient::verify(std::function<void(bool ok, const QString &message)> done
     req.setRawHeader("X-Platform", "mac");
     req.setRawHeader("Cookie", m_cookie.toUtf8());
 
-    QNetworkReply *reply = m_nam->get(req);
+    QNetworkReply *reply =
+        m_nam->post(req, QJsonDocument(body).toJson(QJsonDocument::Compact));
     connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-        const QByteArray body = reply->readAll();
+        const QByteArray raw = reply->readAll();
 
-        // 401 或 200 以外的状态都视为未登录
+        // 401/403 = 明确未登录（匿名游客就是走这条）
         if (status == 401 || status == 403) {
             m_verified = false;
             m_nickname.clear();
-            emit credentialChecked(false, QStringLiteral("登录已失效，请重新登录"));
+            emit credentialChecked(false, QStringLiteral("尚未登录"));
             if (done)
-                done(false, QStringLiteral("登录已失效，请重新登录"));
+                done(false, QStringLiteral("尚未登录"));
             return;
         }
-        if (reply->error() != QNetworkReply::NoError || status != 200) {
-            // 网络异常不等于未登录，保守起见标记为未验证
+
+        if (reply->error() != QNetworkReply::NoError) {
             m_verified = false;
             const QString msg = QStringLiteral("无法验证登录状态：%1").arg(reply->errorString());
             emit credentialChecked(false, msg);
@@ -125,24 +136,22 @@ void SphClient::verify(std::function<void(bool ok, const QString &message)> done
             return;
         }
 
-        const QJsonObject root = QJsonDocument::fromJson(body).object();
+        const QJsonObject root = QJsonDocument::fromJson(raw).object();
         if (root.contains(QStringLiteral("error"))) {
             m_verified = false;
             m_nickname.clear();
-            emit credentialChecked(false, QStringLiteral("登录已失效，请重新登录"));
+            emit credentialChecked(false, QStringLiteral("尚未登录"));
             if (done)
-                done(false, QStringLiteral("登录已失效，请重新登录"));
+                done(false, QStringLiteral("尚未登录"));
             return;
         }
 
-        // 取昵称用于界面显示，取不到也不影响判定
+        // 200 且无 error：确实已登录
         const QJsonObject data = root.value(QStringLiteral("data")).toObject();
-        const QJsonObject user = data.value(QStringLiteral("user")).toObject();
+        const QJsonObject user = data.value(QStringLiteral("user_info")).toObject();
         QString nick = user.value(QStringLiteral("nickname")).toString();
         if (nick.isEmpty())
-            nick = data.value(QStringLiteral("nickname")).toString();
-        if (nick.isEmpty())
-            nick = root.value(QStringLiteral("nickname")).toString();
+            nick = user.value(QStringLiteral("nick_name")).toString();
 
         m_verified = true;
         m_nickname = nick;
@@ -152,6 +161,7 @@ void SphClient::verify(std::function<void(bool ok, const QString &message)> done
             done(true, m_nickname);
     });
 }
+
 
 bool SphClient::isSphUrl(const QString &text)
 {

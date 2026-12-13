@@ -566,6 +566,48 @@ void AndroidUtils::startSphLogin()
         env->ExceptionClear();
 }
 
+QString AndroidUtils::peekSphLoginCookie()
+{
+    // 只读取，不消费、不关弹窗：登录判定完全交给 Qt 侧的服务端校验
+    QJniEnvironment env;
+    QJniObject ret = QJniObject::callStaticObjectMethod(
+        "com/bilidownloader/qt/BiliActivity", "peekSphLoginCookie",
+        "()Ljava/lang/String;");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return QString();
+    }
+    if (!ret.isValid())
+        return QString();
+    const jstring js = static_cast<jstring>(ret.object());
+    const char *utf = env->GetStringUTFChars(js, nullptr);
+    const QString out = utf ? QString::fromUtf8(utf) : QString();
+    if (utf)
+        env->ReleaseStringUTFChars(js, utf);
+    return out;
+}
+
+void AndroidUtils::closeSphLogin()
+{
+    QJniEnvironment env;
+    QJniObject::callStaticMethod<void>("com/bilidownloader/qt/BiliActivity",
+                                       "closeSphLogin", "()V");
+    if (env->ExceptionCheck())
+        env->ExceptionClear();
+}
+
+bool AndroidUtils::sphLoginShowing()
+{
+    QJniEnvironment env;
+    const jboolean r = QJniObject::callStaticMethod<jboolean>(
+        "com/bilidownloader/qt/BiliActivity", "sphLoginShowing", "()Z");
+    if (env->ExceptionCheck()) {
+        env->ExceptionClear();
+        return false;
+    }
+    return r == JNI_TRUE;
+}
+
 QString AndroidUtils::takeSphLoginCookie()
 {
     QJniEnvironment env;

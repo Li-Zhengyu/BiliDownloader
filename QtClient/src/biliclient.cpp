@@ -371,26 +371,55 @@ void BiliClient::startSphLogin()
     AndroidUtils::startSphLogin();
     if (!m_sphLoginTimer) {
         m_sphLoginTimer = new QTimer(this);
-        m_sphLoginTimer->setInterval(700);
+        m_sphLoginTimer->setInterval(1200);
         connect(m_sphLoginTimer, &QTimer::timeout, this, [this] {
-            const QString cookie = AndroidUtils::takeSphLoginCookie();
-            if (cookie.isEmpty()) {
-                if (++m_sphLoginPolls > 430) {
-                    m_sphLoginTimer->stop();
-                    emit sphLoginMessage(QStringLiteral("视频号登录超时，请重试"), true);
+            // 登录页被用户关掉：停止轮询
+            if (!AndroidUtils::sphLoginShowing()) {
+                m_sphLoginTimer->stop();
+                m_sphLoginPolls = 0;
+                if (!m_sph->verified())
+                    emit sphLoginMessage(QStringLiteral("已取消视频号登录"), true);
+                return;
+            }
+
+            // 超时保护：约 5 分钟
+            if (++m_sphLoginPolls > 250) {
+                m_sphLoginTimer->stop();
+                m_sphLoginPolls = 0;
+                emit sphLoginMessage(QStringLiteral("视频号登录超时，请重试"), true);
+                return;
+            }
+
+            const QString cookie = AndroidUtils::peekSphLoginCookie();
+            if (cookie.isEmpty())
+                return;
+            // Cookie 没变化就不重复验证，省请求
+            if (cookie == m_sphLastCookie)
+                return;
+            m_sphLastCookie = cookie;
+
+            // 关键：以服务端验证结果为准，通过才关弹窗
+            m_sph->setCredential(cookie);
+            m_sph->verify([this](bool ok, const QString &message) {
+                if (!ok) {
+                    // 还没真正登录（匿名 Cookie 也会走到这里），继续等用户扫码
+                    return;
                 }
-                return;
-            }
-            m_sphLoginTimer->stop();
-            m_sphLoginPolls = 0;
-            if (cookie == QStringLiteral("__cancel__")) {
-                emit sphLoginMessage(QStringLiteral("已取消视频号登录"), true);
-                return;
-            }
-            setSphCookie(cookie);
+                if (m_sphLoginTimer)
+                    m_sphLoginTimer->stop();
+                m_sphLoginPolls = 0;
+                AndroidUtils::closeSphLogin();
+                emit sphLoginChanged();
+                emit sphLoginMessage(
+                    m_sph->nickname().isEmpty()
+                        ? QStringLiteral("视频号登录成功")
+                        : QStringLiteral("视频号登录成功：%1").arg(m_sph->nickname()),
+                    false);
+            });
         });
     }
     m_sphLoginPolls = 0;
+    m_sphLastCookie.clear();
     m_sphLoginTimer->start();
     emit sphLoginMessage(QStringLiteral("请在打开的网页中扫码登录腾讯元宝"), false);
 #else

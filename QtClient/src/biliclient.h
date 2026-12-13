@@ -179,6 +179,8 @@ private:
     SphClient *m_sph = nullptr;
     QTimer *m_sphLoginTimer = nullptr;
     int m_sphLoginPolls = 0;
+    /// 上次验证过的 Cookie，避免重复请求
+    QString m_sphLastCookie;
 
     QNetworkReply *m_updateReply = nullptr;
     QFile *m_updateFile = nullptr;

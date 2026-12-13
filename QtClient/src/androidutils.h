@@ -49,6 +49,15 @@ void startSphLogin();
 /// 取走元宝登录得到的 Cookie；语义同 takeWebLoginCookie()
 QString takeSphLoginCookie();
 
+/// 直接读取 WebView 当前元宝 Cookie（不消费、不关弹窗），供轮询验证使用
+QString peekSphLoginCookie();
+
+/// 关闭视频号登录弹窗（验证成功后由 Qt 侧调用）
+void closeSphLogin();
+
+/// 登录页是否还开着
+bool sphLoginShowing();
+
 /// 清除 WebView 中保存的 B站登录 Cookie
 void clearWebLoginCookies();
 

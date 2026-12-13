@@ -485,6 +485,8 @@ public class BiliActivity extends QtActivity {
     // ================= 视频号登录（在应用内登录腾讯元宝） =================
     // 视频号视频直链需要元宝登录态换取 generalToken，因此单独开一个登录入口。
     private static volatile String pendingSphCookie = null;
+    /** WebView 当前实时 Cookie，供 Qt 侧轮询验证；不消费 */
+    private static volatile String sphLiveCookie = null;
     private static volatile Dialog sphDialog = null;
 
     /** 打开内置 WebView 加载腾讯元宝，登录成功后回传 Cookie。 */
@@ -504,6 +506,7 @@ public class BiliActivity extends QtActivity {
         if (sphDialog != null && sphDialog.isShowing())
             return;
         pendingSphCookie = null;
+        sphLiveCookie = null;
 
         final Dialog dialog = new Dialog(activity,
                 android.R.style.Theme_DeviceDefault_Light_NoActionBar);
@@ -564,40 +567,21 @@ public class BiliActivity extends QtActivity {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(web, true);
 
+        // 登录页不自动关闭。元宝对匿名访客也会下发 Cookie（含 hy_token 同名字段），
+        // Java 侧无法可靠判断是否真的登录成功，因此这里只负责把 Cookie 暴露出去，
+        // 由 Qt 侧调 /api/getuserinfo 验证；验证通过后 Qt 再调 closeSphLogin() 关闭。
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                // 关键：不能只看「Cookie 里有没有 hy_token」就判定登录成功。
-                // 元宝对匿名访客也会下发 _qimei_* 等 Cookie，且 hy_token 可能只在
-                // 真正登录后才出现。这里只做「发现候选」，
-                // 真正的登录判定交给 Qt 侧调 /api/getuserinfo 验证。
                 String cookie = cm.getCookie("https://yuanbao.tencent.com");
-                if (cookie == null)
-                    cookie = cm.getCookie("https://tencent.com");
                 if (cookie == null || cookie.isEmpty())
-                    return;
-                // 有 hy_token / hy_user 才可能是登录态，交给 Qt 侧验证
-                if (cookie.contains("hy_token=") || cookie.contains("hy_user=")) {
-                    // 记录抓到的 Cookie 组成（只记字段名，不记值），便于排查误判
-                    StringBuilder names = new StringBuilder();
-                    for (String kv : cookie.split(";")) {
-                        int eq = kv.indexOf('=');
-                        if (eq > 0) {
-                            if (names.length() > 0)
-                                names.append(',');
-                            names.append(kv.substring(0, eq).trim());
-                        }
-                    }
-                    log("sph cookie keys: " + names + " url=" + url);
-                    pendingSphCookie = cookie;
-                    try {
-                        cm.flush();
-                    } catch (Throwable ignored) {
-                    }
-                    dialog.dismiss();
-                } else {
-                    log("sph page finished without hy_token, url=" + url);
+                    cookie = cm.getCookie("https://tencent.com");
+                sphLiveCookie = cookie;
+                try {
+                    cm.flush();
+                } catch (Throwable ignored) {
                 }
+                log("sph page finished, cookie keys=" + cookieKeys(cookie) + " url=" + url);
             }
         });
 
@@ -628,6 +612,51 @@ public class BiliActivity extends QtActivity {
         sphDialog = dialog;
 
         web.loadUrl("https://yuanbao.tencent.com/");
+    }
+
+    /** 读取 WebView 当前元宝 Cookie（不消费、不关弹窗）。 */
+    public static String peekSphLoginCookie() {
+        String cookie = sphLiveCookie;
+        if (cookie == null || cookie.isEmpty()) {
+            try {
+                CookieManager cm = CookieManager.getInstance();
+                cookie = cm.getCookie("https://yuanbao.tencent.com");
+                if (cookie == null || cookie.isEmpty())
+                    cookie = cm.getCookie("https://tencent.com");
+            } catch (Throwable ignored) {
+            }
+        }
+        return cookie == null ? "" : cookie;
+    }
+
+    /** 关闭视频号登录弹窗（Qt 侧验证成功后调用）。 */
+    public static void closeSphLogin() {
+        final Dialog d = sphDialog;
+        if (d != null) {
+            d.dismiss();
+        }
+    }
+
+    /** 登录页是否还开着。 */
+    public static boolean sphLoginShowing() {
+        Dialog d = sphDialog;
+        return d != null && d.isShowing();
+    }
+
+    /** 只取 Cookie 字段名，避免把登录凭据写进日志。 */
+    private static String cookieKeys(String cookie) {
+        if (cookie == null || cookie.isEmpty())
+            return "";
+        StringBuilder names = new StringBuilder();
+        for (String kv : cookie.split(";")) {
+            int eq = kv.indexOf('=');
+            if (eq > 0) {
+                if (names.length() > 0)
+                    names.append(',');
+                names.append(kv.substring(0, eq).trim());
+            }
+        }
+        return names.toString();
     }
 
     /** 取走元宝登录得到的 Cookie；空串表示暂无，"__cancel__" 表示用户关闭了登录页。 */
