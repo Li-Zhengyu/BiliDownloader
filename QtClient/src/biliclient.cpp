@@ -401,6 +401,7 @@ void BiliClient::startSphLogin()
             // 关键：以服务端验证结果为准，通过才关弹窗
             m_sph->setCredential(cookie);
             m_sph->verify([this](bool ok, const QString &message) {
+                qWarning().noquote() << "[sph poll] verify ok=" << ok << message;
                 if (!ok) {
                     // 还没真正登录（匿名 Cookie 也会走到这里），继续等用户扫码
                     return;
