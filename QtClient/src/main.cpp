@@ -63,6 +63,8 @@ int main(int argc, char *argv[])
     qmlRegisterSingletonInstance("BiliDownloader", 1, 0, "DownloadManager", DownloadManager::instance());
 
     QTimer::singleShot(0, [] { BiliClient::instance()->refreshLogin(); });
+    // 启动时校验视频号登录态：旧 Cookie 可能已失效，不能直接显示成「已登录」
+    QTimer::singleShot(600, [] { BiliClient::instance()->refreshSphLogin(); });
 
     QQmlApplicationEngine engine;
     engine.setNetworkAccessManagerFactory(new BiliNetworkAccessManagerFactory);

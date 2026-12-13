@@ -306,31 +306,61 @@ QString BiliClient::sphIdOf(const QString &text) const
 
 bool BiliClient::sphLoggedIn() const
 {
-    return m_sph && m_sph->hasCredential();
+    // 必须「通过服务端验证」才算登录；仅有 Cookie 不算
+    // （元宝对匿名访客也会下发 _qimei_* 等 Cookie）
+    return m_sph && m_sph->verified();
 }
 
-bool BiliClient::setSphCookie(const QString &raw)
+QString BiliClient::sphAccountName() const
+{
+    return m_sph ? m_sph->nickname() : QString();
+}
+
+void BiliClient::refreshSphLogin()
+{
+    if (!m_sph)
+        return;
+    m_sph->verify([this](bool ok, const QString &message) {
+        emit sphLoginChanged();
+        if (!ok && m_sph->hasCredential()) {
+            // 存着 Cookie 但服务端不认，说明已失效，清掉避免误导
+            m_sph->clearCredential();
+            emit sphLoginMessage(message, true);
+        }
+    });
+}
+
+void BiliClient::setSphCookie(const QString &raw)
 {
     const QString cookie = raw.trimmed();
     if (cookie.isEmpty()) {
         emit sphLoginMessage(QStringLiteral("Cookie 为空"), true);
-        return false;
+        return;
     }
+    // 先存下来，再让服务端确认；不验证就当作已登录会误导用户
     m_sph->setCredential(cookie);
-    const bool ok = m_sph->hasCredential();
-    if (ok) {
-        emit sphLoginChanged();
-        emit sphLoginMessage(QStringLiteral("视频号登录态已保存"), false);
-    } else {
-        emit sphLoginMessage(
-            QStringLiteral("Cookie 里缺少 hy_token / hy_user，请重新复制完整 Cookie"), true);
-    }
-    return ok;
+    emit sphLoginMessage(QStringLiteral("正在验证登录状态…"), false);
+    m_sph->verify([this](bool ok, const QString &message) {
+        if (ok) {
+            emit sphLoginChanged();
+            emit sphLoginMessage(
+                m_sph->nickname().isEmpty()
+                    ? QStringLiteral("视频号登录成功")
+                    : QStringLiteral("视频号登录成功：%1").arg(m_sph->nickname()),
+                false);
+        } else {
+            // 验证失败：不要把无效 Cookie 留着
+            m_sph->clearCredential();
+            emit sphLoginChanged();
+            emit sphLoginMessage(
+                message.isEmpty() ? QStringLiteral("登录未生效，请重新登录") : message, true);
+        }
+    });
 }
 
 void BiliClient::logoutSph()
 {
-    m_sph->setCredential(QString());
+    m_sph->clearCredential();
     emit sphLoginChanged();
     emit sphLoginMessage(QStringLiteral("已退出视频号登录"), false);
 }
@@ -353,15 +383,16 @@ void BiliClient::startSphLogin()
             }
             m_sphLoginTimer->stop();
             m_sphLoginPolls = 0;
-            if (cookie == QStringLiteral("__cancel__"))
+            if (cookie == QStringLiteral("__cancel__")) {
                 emit sphLoginMessage(QStringLiteral("已取消视频号登录"), true);
-            else if (!setSphCookie(cookie))
-                emit sphLoginMessage(QStringLiteral("视频号登录失败：未取到有效登录态"), true);
+                return;
+            }
+            setSphCookie(cookie);
         });
     }
     m_sphLoginPolls = 0;
     m_sphLoginTimer->start();
-    emit sphLoginMessage(QStringLiteral("请在打开的网页中登录腾讯元宝"), false);
+    emit sphLoginMessage(QStringLiteral("请在打开的网页中扫码登录腾讯元宝"), false);
 #else
     QDesktopServices::openUrl(QUrl(QStringLiteral("https://yuanbao.tencent.com/")));
     emit sphLoginMessage(

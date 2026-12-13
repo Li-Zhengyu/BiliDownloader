@@ -567,12 +567,17 @@ public class BiliActivity extends QtActivity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                // 元宝登录态的关键 Cookie：hy_token（会话）与 hy_user（用户标识）
+                // 关键：不能只看「Cookie 里有没有 hy_token」就判定登录成功。
+                // 元宝对匿名访客也会下发 _qimei_* 等 Cookie，且 hy_token 可能只在
+                // 真正登录后才出现。这里只做「发现候选」，
+                // 真正的登录判定交给 Qt 侧调 /api/getuserinfo 验证。
                 String cookie = cm.getCookie("https://yuanbao.tencent.com");
                 if (cookie == null)
                     cookie = cm.getCookie("https://tencent.com");
-                if (cookie != null
-                        && (cookie.contains("hy_token=") || cookie.contains("hy_user="))) {
+                if (cookie == null || cookie.isEmpty())
+                    return;
+                // 有 hy_token / hy_user 才可能是登录态，交给 Qt 侧验证
+                if (cookie.contains("hy_token=") || cookie.contains("hy_user=")) {
                     pendingSphCookie = cookie;
                     try {
                         cm.flush();

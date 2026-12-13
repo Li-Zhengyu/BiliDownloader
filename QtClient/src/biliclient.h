@@ -79,17 +79,22 @@ public:
     /// QML 就绪后开始监听系统分享（Android）
     Q_INVOKABLE void startShareWatch();
 
-    /// 视频号（微信）解析是否已具备元宝登录态
+    /// 视频号（微信）解析是否已具备「已验证」的元宝登录态
     Q_PROPERTY(bool sphLoggedIn READ sphLoggedIn NOTIFY sphLoginChanged)
+    /// 已登录元宝的账号昵称
+    Q_PROPERTY(QString sphAccountName READ sphAccountName NOTIFY sphLoginChanged)
     Q_INVOKABLE bool sphLoggedIn() const;
+    Q_INVOKABLE QString sphAccountName() const;
     /// 供 QML 判断输入是否为视频号链接
     Q_INVOKABLE bool isSphUrl(const QString &text) const;
     Q_INVOKABLE QString sphIdOf(const QString &text) const;
-    /// 启动应用内网页登录元宝，成功后自动保存 Cookie
+    /// 启动应用内网页登录元宝，成功后自动保存 Cookie 并验证
     Q_INVOKABLE void startSphLogin();
+    /// 重新向服务端确认登录态（启动时调用，避免旧 Cookie 被当成已登录）
+    Q_INVOKABLE void refreshSphLogin();
     Q_INVOKABLE void logoutSph();
-    /// 直接粘贴元宝 Cookie（桌面端兜底方式）
-    Q_INVOKABLE bool setSphCookie(const QString &raw);
+    /// 直接粘贴元宝 Cookie（桌面端兜底方式），会先验证再保存
+    Q_INVOKABLE void setSphCookie(const QString &raw);
 
     using PlayUrlCallback = std::function<void(bool ok, const QVariantMap &data, const QString &error)>;
     using SubtitleCallback = std::function<void(bool ok, const QVariantList &list, const QString &error)>;

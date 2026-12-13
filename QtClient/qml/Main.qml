@@ -3131,7 +3131,9 @@ Window {
                             border.color: BiliClient.sphLoggedIn ? cAccent : cBorder
                             Text {
                                 anchors.centerIn: parent
-                                text: BiliClient.sphLoggedIn ? "已登录" : "去登录"
+                                text: BiliClient.sphLoggedIn
+                                      ? (BiliClient.sphAccountName.length > 0 ? "已登录" : "已登录")
+                                      : "去登录"
                                 color: BiliClient.sphLoggedIn ? "#ffffff" : cSub
                                 font.pixelSize: 11
                             }
@@ -3152,7 +3154,10 @@ Window {
                     Text {
                         Layout.fillWidth: true
                         text: BiliClient.sphLoggedIn
-                              ? "已具备视频号解析能力，粘贴视频号链接即可解析出视频并下载。"
+                              ? ("已登录" + (BiliClient.sphAccountName.length > 0
+                                            ? "：" + BiliClient.sphAccountName
+                                            : "")
+                                 + "，粘贴视频号链接即可解析并下载视频。")
                               : "视频号的视频地址需要登录腾讯元宝才能获取。点「去登录」，在打开的网页里扫码登录后返回即可。"
                         color: BiliClient.sphLoggedIn ? cSub : "#e9a23b"
                         font.pixelSize: 10

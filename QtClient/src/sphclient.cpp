@@ -57,21 +57,100 @@ SphClient::SphClient(QNetworkAccessManager *nam, QObject *parent)
     m_cookie = s.value(settingsKey()).toString();
 }
 
-bool SphClient::hasCredential() const
-{
-    // 元宝登录态的关键字段：hy_token（会话）与 hy_user（用户标识）
-    return m_cookie.contains(QStringLiteral("hy_token"))
-           || m_cookie.contains(QStringLiteral("hy_user"));
-}
-
 void SphClient::setCredential(const QString &cookie)
 {
     m_cookie = cookie.trimmed();
+    // 新 Cookie 未经验证，先撤销信任，等 verify() 的结果
+    m_verified = false;
+    m_nickname.clear();
     QSettings s(QStringLiteral("BiliDownloader"), QStringLiteral("BiliDownloaderQt"));
     if (m_cookie.isEmpty())
         s.remove(settingsKey());
     else
         s.setValue(settingsKey(), m_cookie);
+}
+
+void SphClient::clearCredential()
+{
+    setCredential(QString());
+}
+
+/// 用 /api/getuserinfo 确认登录态是否真的有效。
+/// 关键点：元宝给匿名访客也会发一堆 Cookie，光看 Cookie 字符串会误判成已登录；
+/// 未登录时该接口返回 401。
+void SphClient::verify(std::function<void(bool ok, const QString &message)> done)
+{
+    if (m_cookie.trimmed().isEmpty()) {
+        m_verified = false;
+        m_nickname.clear();
+        if (done)
+            done(false, QStringLiteral("尚未登录"));
+        return;
+    }
+
+    QNetworkRequest req{QUrl(QStringLiteral("https://yuanbao.tencent.com/api/getuserinfo"))};
+    req.setRawHeader("Accept", "application/json, text/plain, */*");
+    req.setRawHeader("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8");
+    req.setRawHeader("Origin", "https://yuanbao.tencent.com");
+    req.setRawHeader("Referer", QStringLiteral("https://yuanbao.tencent.com/chat/%1")
+                                     .arg(QString::fromLatin1(kYuanbaoAgentId)).toUtf8());
+    req.setRawHeader("User-Agent", kDesktopUa);
+    req.setRawHeader("X-Requested-With", "XMLHttpRequest");
+    req.setRawHeader("X-Source", "web");
+    req.setRawHeader("X-Platform", "mac");
+    req.setRawHeader("Cookie", m_cookie.toUtf8());
+
+    QNetworkReply *reply = m_nam->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, reply, done] {
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QByteArray body = reply->readAll();
+
+        // 401 或 200 以外的状态都视为未登录
+        if (status == 401 || status == 403) {
+            m_verified = false;
+            m_nickname.clear();
+            emit credentialChecked(false, QStringLiteral("登录已失效，请重新登录"));
+            if (done)
+                done(false, QStringLiteral("登录已失效，请重新登录"));
+            return;
+        }
+        if (reply->error() != QNetworkReply::NoError || status != 200) {
+            // 网络异常不等于未登录，保守起见标记为未验证
+            m_verified = false;
+            const QString msg = QStringLiteral("无法验证登录状态：%1").arg(reply->errorString());
+            emit credentialChecked(false, msg);
+            if (done)
+                done(false, msg);
+            return;
+        }
+
+        const QJsonObject root = QJsonDocument::fromJson(body).object();
+        if (root.contains(QStringLiteral("error"))) {
+            m_verified = false;
+            m_nickname.clear();
+            emit credentialChecked(false, QStringLiteral("登录已失效，请重新登录"));
+            if (done)
+                done(false, QStringLiteral("登录已失效，请重新登录"));
+            return;
+        }
+
+        // 取昵称用于界面显示，取不到也不影响判定
+        const QJsonObject data = root.value(QStringLiteral("data")).toObject();
+        const QJsonObject user = data.value(QStringLiteral("user")).toObject();
+        QString nick = user.value(QStringLiteral("nickname")).toString();
+        if (nick.isEmpty())
+            nick = data.value(QStringLiteral("nickname")).toString();
+        if (nick.isEmpty())
+            nick = root.value(QStringLiteral("nickname")).toString();
+
+        m_verified = true;
+        m_nickname = nick;
+        emit credentialChecked(true, nick.isEmpty() ? QStringLiteral("已登录")
+                                                    : QStringLiteral("已登录：%1").arg(nick));
+        if (done)
+            done(true, m_nickname);
+    });
 }
 
 bool SphClient::isSphUrl(const QString &text)
@@ -197,8 +276,9 @@ void SphClient::fetchFeed(const QString &shortId, int depth)
         info[QStringLiteral("directUrl")] = direct.isEmpty() ? h264 : direct;
         info[QStringLiteral("hasVideo")] = !info.value(QStringLiteral("directUrl")).toString().isEmpty();
 
-        // 没有直链时，若已配置元宝登录态则再走一次 token 换取
-        if (!info.value(QStringLiteral("hasVideo")).toBool() && hasCredential()) {
+        // 没有直链时，只有「已验证」的登录态才值得去换 token；
+        // 光有 Cookie 不代表登录成功（匿名访客也有 Cookie）
+        if (!info.value(QStringLiteral("hasVideo")).toBool() && m_verified) {
             fetchVideoViaYuanbao(info, m_shareUrl);
             return;
         }
