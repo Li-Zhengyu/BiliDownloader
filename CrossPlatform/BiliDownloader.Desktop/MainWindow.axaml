@@ -41,7 +41,10 @@
     <Grid>
         <!-- ==================== 亚克力动态背景 ==================== -->
         <Image x:Name="ImgBackground" Stretch="UniformToFill"
-               RenderOptions.BitmapInterpolationMode="HighQuality"/>
+               RenderOptions.BitmapInterpolationMode="LowQuality"/>
+        <Image x:Name="ImgBackgroundNext" Stretch="UniformToFill" Opacity="0"
+               IsHitTestVisible="False"
+               RenderOptions.BitmapInterpolationMode="LowQuality"/>
         <Border Background="{StaticResource WindowScrim}" IsHitTestVisible="False"/>
 
     <Grid Margin="16">

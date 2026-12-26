@@ -35,7 +35,6 @@ public partial class MainWindow : Window
         InitBackground();
     }
 
-    private void InitializeComponent() => AvaloniaXamlLoader.Load(this);
 
     /// <summary>加载内置的预模糊背景帧，按 12fps 循环播放，与手机端视觉保持一致。</summary>
     private void InitBackground()
@@ -46,7 +45,8 @@ public partial class MainWindow : Window
             {
                 using var stream = AssetLoader.Open(
                     new Uri($"avares://BiliDownloader.Desktop/Assets/bg-desktop/frame_{i:000}.jpg"));
-                _bgFrames.Add(new Bitmap(stream));
+                // 背景本身是预模糊图，按 1024 宽解码足够，内存从 ~196MB 降到 ~126MB
+                _bgFrames.Add(Bitmap.DecodeToWidth(stream, 1024));
             }
         }
         catch
@@ -56,14 +56,52 @@ public partial class MainWindow : Window
         }
 
         if (_bgFrames.Count == 0) return;
-        ImgBackground.Source = _bgFrames[0];
-        // 250ms/帧 = 抽帧时的原始节奏，与 WPF/手机端一致
-        _bgTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
-        _bgTimer.Tick += (_, _) =>
+        // 用 FindControl 取控件，避免依赖 XAML 生成字段
+        var bgImage = this.FindControl<Image>("ImgBackground");
+        var bgNext = this.FindControl<Image>("ImgBackgroundNext");
+        if (bgImage is null)
         {
-            _bgIndex = (_bgIndex + 1) % _bgFrames.Count;
-            ImgBackground.Source = _bgFrames[_bgIndex];
-        };
+            _bgFrames.Clear();
+            return;
+        }
+        bgImage.Source = _bgFrames[0];
+        // 250ms/帧 = 抽帧时的原始节奏，与 WPF/手机端一致。
+        // 直接切图在 4fps 下很「跳」，所以把每帧之间的过渡拆成若干步淡入：
+        // 既比硬切顺，又不像 60fps 动画那样持续重绘（CPU 高）。
+        const int steps = 4;
+        var interval = TimeSpan.FromMilliseconds(250.0 / steps);
+        if (bgNext is not null && _bgFrames.Count > 1)
+        {
+            int to = 1;
+            bgNext.Source = _bgFrames[to];
+            bgNext.Opacity = 0;
+            int step = 0;
+            _bgTimer = new DispatcherTimer { Interval = interval };
+            _bgTimer.Tick += (_, _) =>
+            {
+                step++;
+                if (step > steps)
+                {
+                    // 一步过渡结束：底层切换到刚才淡入的帧，再准备下一帧
+                    bgImage.Source = _bgFrames[to];
+                    to = (to + 1) % _bgFrames.Count;
+                    bgNext.Source = _bgFrames[to];
+                    step = 0;
+                }
+                bgNext.Opacity = step / (double)steps;
+            };
+        }
+        else
+        {
+            // 兜底：没有淡入层时退回硬切
+            _bgTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+            _bgTimer.Tick += (_, _) =>
+            {
+                if (_bgFrames.Count < 2) return;
+                _bgIndex = (_bgIndex + 1) % _bgFrames.Count;
+                bgImage.Source = _bgFrames[_bgIndex];
+            };
+        }
         _bgTimer.Start();
         Closed += (_, _) => _bgTimer?.Stop();
     }
@@ -136,6 +174,13 @@ public partial class MainWindow : Window
     private int SelectedQuality =>
         CmbQuality.SelectedItem is ComboBoxItem c ? (int)(c.Tag ?? 32) : 32;
 
+    /// <summary>登录态变化后，若已解析过视频则重新拉取画质列表。</summary>
+    private void RefreshQualitiesAfterLoginChange()
+    {
+        if (_currentVideo != null)
+            _ = LoadQualitiesAsync(_currentVideo);
+    }
+
     private void UpdateLoginUI()
     {
         if (Config.Current.Login?.IsLoggedIn == true)
@@ -206,7 +251,10 @@ public partial class MainWindow : Window
         try
         {
             var cid = video.Pages.FirstOrDefault()?.Cid ?? 0;
-            var data = await BiliClient.GetPlayUrl(video.Bvid, cid, 32);
+            // 登录态下用 80 让 GetPlayUrl 走 DASH 分支，才能拿到完整画质列表；
+            // 未登录保持 32，只展示匿名可用的画质。
+            var probeQn = BiliClient.IsLoggedIn ? 80 : 32;
+            var data = await BiliClient.GetPlayUrl(video.Bvid, cid, probeQn);
             if (data.Qualities.Count > 0)
             {
                 var supported = new HashSet<int>(data.Qualities.Select(q => q.Quality));
@@ -215,13 +263,24 @@ public partial class MainWindow : Window
                 for (int i = 0; i < CmbQuality.Items.Count; i++)
                     if (CmbQuality.Items[i] is ComboBoxItem ci)
                         ci.IsEnabled = supported.Contains((int)(ci.Tag ?? 0));
-                var best = data.Qualities.OrderByDescending(x => x.Quality).FirstOrDefault();
-                if (best != null)
+                // 选「下拉框里存在」的最高画质当默认值。
+                // 接口可能返回 112（1080P+）这类下拉框没有的码，直接按最大值匹配会选不中。
+                int bestIndex = -1;
+                int bestTag = 0;
+                for (int i = 0; i < CmbQuality.Items.Count; i++)
                 {
-                    for (int i = 0; i < CmbQuality.Items.Count; i++)
-                        if (CmbQuality.Items[i] is ComboBoxItem ci && (int)(ci.Tag ?? 0) == best.Quality)
-                            CmbQuality.SelectedIndex = i;
+                    if (CmbQuality.Items[i] is ComboBoxItem ci)
+                    {
+                        var tag = (int)(ci.Tag ?? 0);
+                        if (ci.IsEnabled && tag > bestTag)
+                        {
+                            bestTag = tag;
+                            bestIndex = i;
+                        }
+                    }
                 }
+                if (bestIndex >= 0)
+                    CmbQuality.SelectedIndex = bestIndex;
             }
         }
         catch { }
@@ -471,6 +530,7 @@ public partial class MainWindow : Window
             Config.Save();
             BiliClient.ApplyLoginCookie();
             UpdateLoginUI();
+            RefreshQualitiesAfterLoginChange();
             SetStatus("已登出");
             return;
         }
@@ -539,6 +599,7 @@ public partial class MainWindow : Window
                             await Dispatcher.UIThread.InvokeAsync(() =>
                             {
                                 Config.Current.Login = info; Config.Save(); BiliClient.ApplyLoginCookie(); UpdateLoginUI(); win.Close();
+                                RefreshQualitiesAfterLoginChange();
                             });
                         }
                         else
@@ -578,6 +639,7 @@ public partial class MainWindow : Window
             if (info != null)
             {
                 Config.Current.Login = info; Config.Save(); BiliClient.ApplyLoginCookie(); UpdateLoginUI();
+                RefreshQualitiesAfterLoginChange();
                 SetStatus("Cookie已保存");
             }
             else SetStatus("无法解析Cookie");

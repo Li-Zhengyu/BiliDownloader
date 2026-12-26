@@ -364,6 +364,19 @@ public static class BiliClient
             var baseUrl = $"https://api.bilibili.com/x/player/wbi/playurl?bvid={bvid}&cid={cid}&qn={qn}&fnval=4048&fourk=1{tryLook}";
             var data = await BiliGet(await SignWbiAsync(baseUrl));
             result.ActualQuality = data.TryGetProperty("quality", out var q) ? q.GetInt32() : qn;
+            // DASH 接口才会返回完整画质列表；旧 durl 接口即使登录也只给 720P/360P
+            if (data.TryGetProperty("accept_quality", out var aq) && aq.ValueKind == JsonValueKind.Array)
+            {
+                var names = data.TryGetProperty("accept_description", out var ad) ? ad : default;
+                int i = 0;
+                foreach (var aqItem in aq.EnumerateArray())
+                {
+                    var name = names.ValueKind == JsonValueKind.Array && i < names.GetArrayLength()
+                        ? names[i].GetString() ?? $"{aqItem.GetInt32()}P" : $"{aqItem.GetInt32()}P";
+                    result.Qualities.Add(new QualityInfo { Quality = aqItem.GetInt32(), Name = name, NeedVip = aqItem.GetInt32() >= 112 });
+                    i++;
+                }
+            }
             if (data.TryGetProperty("dash", out var dash))
             {
                 if (dash.TryGetProperty("video", out var v))

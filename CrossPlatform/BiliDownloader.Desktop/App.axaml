@@ -3,13 +3,6 @@
              x:Class="BiliDownloader.Desktop.App"
              RequestedThemeVariant="Dark">
 
-    <Application.Styles>
-        <FluentTheme />
-
-        <!-- ==================== Win11 深色配色覆盖 ==================== -->
-        <StyleInclude Source="avares://BiliDownloader.Desktop/Assets/Styles.axaml" />
-    </Application.Styles>
-
     <Application.Resources>
         <SolidColorBrush x:Key="WindowBg" Color="#1F1F1F"/>
         <SolidColorBrush x:Key="CardBg" Color="#8C1E1E1E"/>
@@ -28,5 +21,12 @@
         <SolidColorBrush x:Key="Success" Color="#6CCB5F"/>
         <SolidColorBrush x:Key="Danger" Color="#F14C4C"/>
     </Application.Resources>
+
+    <Application.Styles>
+        <FluentTheme />
+
+        <!-- ==================== Win11 深色配色覆盖 ==================== -->
+        <StyleInclude Source="avares://BiliDownloader.Desktop/Assets/Styles.axaml" />
+    </Application.Styles>
 
 </Application>

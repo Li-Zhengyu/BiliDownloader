@@ -3,16 +3,16 @@
 
     <!-- ==================== 窗口 ==================== -->
     <Style Selector="Window">
-        <Setter Property="Background" Value="{StaticResource WindowBg}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="Background" Value="{DynamicResource WindowBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei, Noto Sans CJK SC"/>
     </Style>
 
     <!-- ==================== 按钮（Win11 圆角） ==================== -->
     <Style Selector="Button">
         <Setter Property="Background" Value="#7A3D3D3D"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Padding" Value="12,6"/>
         <Setter Property="FontSize" Value="12"/>
@@ -32,16 +32,16 @@
 
     <!-- 主操作按钮 -->
     <Style Selector="Button.primary">
-        <Setter Property="Background" Value="{StaticResource AccentStrong}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource AccentStrong}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentStrong}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentStrong}"/>
         <Setter Property="Foreground" Value="White"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
     </Style>
     <Style Selector="Button.primary:pointerover">
-        <Setter Property="Background" Value="{StaticResource AccentHover}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentHover}"/>
     </Style>
     <Style Selector="Button.primary:pressed">
-        <Setter Property="Background" Value="{StaticResource AccentPressed}"/>
+        <Setter Property="Background" Value="{DynamicResource AccentPressed}"/>
     </Style>
 
     <!-- 图标小按钮 -->
@@ -54,11 +54,11 @@
 
     <!-- ==================== 文本框 ==================== -->
     <Style Selector="TextBox">
-        <Setter Property="Background" Value="{StaticResource CardBg}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="CaretBrush" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="SelectionBrush" Value="{StaticResource Accent}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource CardBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="CaretBrush" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="SelectionBrush" Value="{DynamicResource Accent}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei"/>
         <Setter Property="FontSize" Value="12"/>
@@ -67,17 +67,17 @@
         <Setter Property="CornerRadius" Value="6"/>
     </Style>
     <Style Selector="TextBox:focus">
-        <Setter Property="BorderBrush" Value="{StaticResource Accent}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
     </Style>
     <Style Selector="TextBox:pointerover">
-        <Setter Property="BorderBrush" Value="{StaticResource BorderStrong}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderStrong}"/>
     </Style>
 
     <!-- ==================== 下拉框 ==================== -->
     <Style Selector="ComboBox">
-        <Setter Property="Background" Value="{StaticResource CardBg}"/>
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource CardBg}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Height" Value="30"/>
         <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei"/>
@@ -86,12 +86,12 @@
     </Style>
 
     <Style Selector="ComboBoxItem">
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="Padding" Value="10,6"/>
         <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei"/>
     </Style>
     <Style Selector="ComboBoxItem:pointerover">
-        <Setter Property="Background" Value="{StaticResource HoverBg}"/>
+        <Setter Property="Background" Value="{DynamicResource HoverBg}"/>
     </Style>
     <Style Selector="ComboBoxItem:selected">
         <Setter Property="Background" Value="#2F4B5F"/>
@@ -99,7 +99,7 @@
 
     <!-- ==================== 复选框 ==================== -->
     <Style Selector="CheckBox">
-        <Setter Property="Foreground" Value="{StaticResource TextPrimary}"/>
+        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="FontFamily" Value="Segoe UI, Microsoft YaHei"/>
         <Setter Property="FontSize" Value="12"/>
         <Setter Property="VerticalContentAlignment" Value="Center"/>
@@ -112,7 +112,7 @@
         <Setter Property="CornerRadius" Value="4"/>
     </Style>
     <Style Selector="ListBoxItem:pointerover">
-        <Setter Property="Background" Value="{StaticResource HoverBg}"/>
+        <Setter Property="Background" Value="{DynamicResource HoverBg}"/>
     </Style>
 
     <!-- ==================== 滚动条 ==================== -->
@@ -127,8 +127,8 @@
     <!-- ==================== 进度条 ==================== -->
     <Style Selector="ProgressBar">
         <Setter Property="Height" Value="4"/>
-        <Setter Property="Foreground" Value="{StaticResource AccentStrong}"/>
-        <Setter Property="Background" Value="{StaticResource CardBgAlt}"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentStrong}"/>
+        <Setter Property="Background" Value="{DynamicResource CardBgAlt}"/>
         <Setter Property="CornerRadius" Value="2"/>
     </Style>
 
@@ -139,8 +139,8 @@
 
     <!-- ==================== 边框 ==================== -->
     <Style Selector="Border.card">
-        <Setter Property="Background" Value="{StaticResource CardBg}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource Border}"/>
+        <Setter Property="Background" Value="{DynamicResource CardBg}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource Border}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="8"/>
         <Setter Property="Padding" Value="12"/>
