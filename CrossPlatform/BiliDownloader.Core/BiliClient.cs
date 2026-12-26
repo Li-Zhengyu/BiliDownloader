@@ -310,8 +310,10 @@ public static class BiliClient
             Log("仅音频DASH失败，回退完整视频");
         }
 
-        // 手机端优先请求 durl 单文件（可直接播放，无需 ffmpeg 合流）
-        if (!preferSingleFile && IsLoggedIn && qn > 64)
+        // 已登录且选了 720P 以上：只有 DASH 接口才给 1080P 等画质。
+        // 手机端以前一律 preferSingleFile 跳过 DASH，导致永远只能拿到 720P；
+        // Android 端已有系统 MediaMuxer 合流能力，所以也允许走 DASH。
+        if (IsLoggedIn && qn > 64 && (!preferSingleFile || PlatformInfo.IsAndroid))
         {
             if (await TryDashAsync(result, bvid, cid, qn)) return result;
         }

@@ -19,6 +19,7 @@ namespace BiliDownloader.Android;
 public partial class MobileMainView : UserControl
 {
     private readonly ObservableCollection<PageItem> _pages = [];
+    private VideoInfo? _currentVideo;
     private readonly ObservableCollection<PageItem> _series = [];
     private readonly ObservableCollection<QueueItem> _queue = [];
     private bool _initialized;
@@ -208,6 +209,7 @@ public partial class MobileMainView : UserControl
         try
         {
             var video = await BiliClient.GetVideoInfo(id);
+            _currentVideo = video;
 
             TxtTitle.Text = video.Title;
             TxtMeta.Text = $"UP: {video.OwnerName}  ·  {FormatDuration(video.Duration)}  ·  共 {video.Pages.Count} P";
@@ -267,7 +269,9 @@ public partial class MobileMainView : UserControl
         try
         {
             var cid = video.Pages.FirstOrDefault()?.Cid ?? 0;
-            var data = await BiliClient.GetPlayUrl(video.Bvid, cid, 32, preferSingleFile: true);
+            // 登录态下用 80 才会走 DASH 分支，拿到完整画质列表（旧 durl 接口只给 720P/360P）
+            var probeQn = BiliClient.IsLoggedIn ? 80 : 32;
+            var data = await BiliClient.GetPlayUrl(video.Bvid, cid, probeQn, preferSingleFile: true);
             if (data.Qualities.Count == 0) return;
 
             var supported = new HashSet<int>(data.Qualities.Select(q => q.Quality));
@@ -281,11 +285,22 @@ public partial class MobileMainView : UserControl
                 if (CmbQuality.Items[i] is ComboBoxItem ci)
                     ci.IsEnabled = supported.Contains((int)(ci.Tag ?? 0));
 
-            var best = data.Qualities.OrderByDescending(x => x.Quality).FirstOrDefault();
-            if (best == null) return;
+            // 选「下拉框里存在」的最高可用画质；接口可能返回 112 这类下拉框没有的码
+            int bestIndex = -1, bestTag = 0;
             for (int i = 0; i < CmbQuality.Items.Count; i++)
-                if (CmbQuality.Items[i] is ComboBoxItem ci && (int)(ci.Tag ?? 0) == best.Quality)
-                    CmbQuality.SelectedIndex = i;
+            {
+                if (CmbQuality.Items[i] is ComboBoxItem ci)
+                {
+                    var tag = (int)(ci.Tag ?? 0);
+                    if (ci.IsEnabled && tag > bestTag)
+                    {
+                        bestTag = tag;
+                        bestIndex = i;
+                    }
+                }
+            }
+            if (bestIndex >= 0)
+                CmbQuality.SelectedIndex = bestIndex;
         }
         catch
         {
@@ -611,6 +626,7 @@ public partial class MobileMainView : UserControl
             Config.Save();
             BiliClient.ApplyLoginCookie();
             UpdateLoginUI();
+            RefreshQualitiesAfterLoginChange();
             SetStatus("已登出");
             return;
         }
@@ -675,7 +691,15 @@ public partial class MobileMainView : UserControl
         LoginOverlay.IsVisible = false;
         TxtCookie.Text = "";
         UpdateLoginUI();
+        RefreshQualitiesAfterLoginChange();
         SetStatus($"已登录：{info.UserName ?? "B站账号"}");
+    }
+
+    /// <summary>登录态变化后，若已解析过视频则重新拉取画质列表。</summary>
+    private void RefreshQualitiesAfterLoginChange()
+    {
+        if (_currentVideo != null)
+            _ = LoadQualitiesAsync(_currentVideo);
     }
 
     private void UpdateLoginUI()
