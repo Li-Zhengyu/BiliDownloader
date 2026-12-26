@@ -1,5 +1,5 @@
 #define AppName "B站下载器"
-#define AppVersion "2.0.2"
+#define AppVersion "2.0.3"
 #define AppExe "BiliDownloader.exe"
 #define AppURL "https://github.com/Li-Zhengyu/BiliDownloader"
 
@@ -12,7 +12,7 @@ AppPublisher=Li-Zhengyu
 AppPublisherURL={#AppURL}
 AppSupportURL={#AppURL}/issues
 AppUpdatesURL={#AppURL}/releases
-VersionInfoVersion=2.0.2.0
+VersionInfoVersion=2.0.3.0
 VersionInfoDescription={#AppName} 安装程序
 VersionInfoProductName={#AppName}
 VersionInfoProductVersion={#AppVersion}
